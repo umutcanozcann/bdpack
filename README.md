@@ -11,6 +11,8 @@ their hashes checked.
 
 Windows 10 / 11, x64.
 
+![Restore: a damaged BD-R read, repaired by dvdisaster — lost sectors turn blue](docs/images/restore-repaired.png)
+
 ## Two editions
 
 The same program in two builds — only the menu differs:
@@ -23,6 +25,8 @@ The same program in two builds — only the menu differs:
 
 Download both from [Releases](https://github.com/umutcanozcann/bdpack/releases).
 
+![bdpack Rescue — only Restore and Read](docs/images/rescue.png)
+
 ## What it does
 
 **Packing (bdpack)**
@@ -31,6 +35,12 @@ Download both from [Releases](https://github.com/umutcanozcann/bdpack/releases).
 - ISO 9660 / Joliet images (xorriso), RS03-augmented with dvdisaster, plus a restore kit
   that works without bdpack (PowerShell or plain `copy /b`).
 - Production record with hashes and durability metrics.
+
+| New job | Disc plan |
+|---|---|
+| ![New job](docs/images/new-job.png) | ![Disc plan](docs/images/disc-plan.png) |
+
+![Recoverability: which damage each plan can repair](docs/images/recoverability.png)
 
 **Restore**
 - Reads the drive by device path (`\\.\CdRomN`) — discs Windows cannot mount are read too.
@@ -45,11 +55,17 @@ Download both from [Releases](https://github.com/umutcanozcann/bdpack/releases).
   blue as they are rebuilt.
 - Files are restored and checked against the manifest (per part and per file).
 
+![Restore while reading: leapt-over areas stay grey, the bar shows how much is still needed](docs/images/restore-reading.png)
+
 **Read**
 - Images any BD / DVD / data CD (2048-byte sectors) with the same reader, no dvdisaster.
 - Stops at the end of the ISO 9660 / UDF data area, so the image opens like the disc.
 - Unreadable sectors zero-filled (or dvdisaster dead-sector markers); MD5 / SHA-1 /
   SHA-256 and a read report listing every unreadable range.
+
+![Read: a DVD imaged to the end of its ISO 9660 data area, one unreadable ECC block](docs/images/read-result.png)
+
+The screenshots use example data (a simulated damaged disc).
 
 ## Multi-threaded dvdisaster repair
 

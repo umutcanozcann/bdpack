@@ -650,6 +650,16 @@ class RecoveryBar(QWidget):
         else:
             txt = (f"NOT repairable yet — worst ECC block {self.worst}/{self.roots}: "
                    f"{self.worst - self.roots} over the limit; those blocks are re-read later")
+        # narrow window: a shorter wording, then elided — the full text stays as tooltip
+        from PySide6.QtGui import QFontMetrics
+        fm = QFontMetrics(f)
+        self.setToolTip(txt)
+        if fm.horizontalAdvance(txt) > w:
+            txt = (f"Repair margin {margin * 100:.0f}% · worst ECC block {self.worst}/{self.roots}"
+                   if margin >= 0 else
+                   f"NOT repairable yet · worst ECC block {self.worst}/{self.roots} "
+                   f"(+{self.worst - self.roots})")
+            txt = fm.elidedText(txt, Qt.ElideRight, int(w))
         p.drawText(QRectF(0, 0, w, 20), Qt.AlignLeft | Qt.AlignVCenter, txt)
         # history sparkline under the bar
         if len(self.history) > 1:
