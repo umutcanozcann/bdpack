@@ -7,6 +7,7 @@
 !/assets/
 !/bdpack/
 !/tests/
+!/docs/
 !/packaging/
 
 # build output and local files
