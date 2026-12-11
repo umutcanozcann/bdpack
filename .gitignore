@@ -1,0 +1,20 @@
+# Whitelist: only the project itself goes into the repository.
+/*
+!/.gitignore
+!/README.md
+!/LICENSE
+!/make_icon.py
+!/assets/
+!/bdpack/
+!/tests/
+!/packaging/
+
+# build output and local files
+__pycache__/
+*.pyc
+/packaging/dist/
+/packaging/build/
+/packaging/stage/
+/packaging/Output/
+/packaging/*.log
+/packaging/PR_*.md

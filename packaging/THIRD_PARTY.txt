@@ -1,0 +1,59 @@
+﻿bdpack — licences and third-party components
+=============================================
+
+bdpack itself: Copyright 2026 Umut Can ÖZCAN, Apache License 2.0 (LICENSE.txt).
+Project page and releases: https://github.com/umutcanozcann/bdpack
+
+The programs in tools\ are separate executables that bdpack runs as child processes.
+Each keeps its own licence; the licence texts are in licenses\ and next to the tools.
+
+CORRESPONDING SOURCE
+  Every release on https://github.com/umutcanozcann/bdpack/releases carries
+  "third-party-sources.zip": the exact source archives of the GPL / LGPL components
+  below (7-Zip, xorriso, the MSYS2 runtime and libraries, the dvdisaster build with its
+  change, the libraries of that build, PySide6). Qt itself is too large to attach; see
+  "Python runtime and libraries" for its exact source archive.
+
+tools\7zip\            7-Zip 22.01 (x64) — 7z.exe, 7z.dll, unmodified
+                       Copyright (c) 1999-2022 Igor Pavlov
+                       GNU LGPL (most of the code) with the unRAR licence restriction
+                       for the RAR decoder — tools\7zip\License.txt
+                       Source: 7z2201-src.7z (https://github.com/ip7z/7zip/releases/tag/22.01)
+
+tools\msys\usr\bin\    GNU xorriso 1.5.8.pl02 (MSYS2 package xorriso 1.5.8.2-1), unmodified
+                       GNU GPL v3 or later — tools\msys\COPYING-GPL-3.0.txt
+                       MSYS2 runtime and the libraries xorriso links, unmodified MSYS2
+                       packages:
+                         msys2-runtime 3.6.7-2 (msys-2.0.dll)  GPL v3 with the
+                                                                Cygwin linking exception
+                         bzip2 1.0.8-4 (msys-bz2-1.dll), readline 8.3.003-1,
+                         libiconv 1.19-1, zlib 1.3.2-1, ncurses 6.6-1
+                       Sources: the *.src.tar.zst package sources (https://repo.msys2.org/)
+tools\msys\etc\fstab   written by bdpack: makes /c/, /d/ … drive paths work
+
+tools\dvdisaster\      dvdisaster 0.79.10 unofficial patchlevel 6 — MODIFIED by bdpack
+                       (multi-threaded RS03 repair), version string
+                       "build NOGUI-speed47.build2+bdpack-mt1, Mingw"
+                       Copyright (C) 2004-2017 Carsten Gnoerlich,
+                       (C) 2019-2021 The dvdisaster development team
+                       GNU GPL v3 — tools\dvdisaster\COPYING.txt
+                       What was changed, when, and how it was built:
+                       tools\dvdisaster\README-bdpack.txt; the complete change:
+                       tools\dvdisaster\0001-rs03-fix-multithreaded.patch
+                       Base source: https://github.com/speed47/dvdisaster commit e65bd1e;
+                       modified source: https://github.com/umutcanozcann/dvdisaster
+                       (branch rs03-fix-multithreaded), offered upstream as
+                       https://github.com/speed47/dvdisaster/pull/224
+                       Libraries (unmodified MSYS2 mingw-w64 packages): glib2 2.90.1-1,
+                       gettext 1.0-1 (libintl), libiconv 1.19-1, pcre2 10.49-2
+
+Python runtime and libraries (inside _internal\), collected by PyInstaller (GPL with
+the bootloader exception); their licence files are in licenses\python\:
+  CPython 3.12 (PSF licence), NumPy (BSD-3-Clause and others), Matplotlib (PSF-based),
+  Pillow, contourpy, kiwisolver, python-dateutil and further support libraries.
+  PySide6 / shiboken6 6.11.2 and Qt 6.11.2: GNU LGPL v3 (licenses\LGPL-3.0.txt,
+  licenses\GPL-3.0.txt). The Qt and PySide6 libraries are separate DLLs/PYDs in
+  _internal\ and may be replaced by the user.
+  Source: PySide6 — pyside-setup-everywhere-src-6.11.2.tar.xz (in third-party-sources.zip;
+  https://download.qt.io/official_releases/QtForPython/pyside6/PySide6-6.11.2-src/);
+  Qt — https://download.qt.io/official_releases/qt/6.11/6.11.2/single/qt-everywhere-src-6.11.2.tar.xz
