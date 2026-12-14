@@ -194,6 +194,7 @@ class DiscReadWorker(QThread):
     stats = Signal(object)          # discread.Stats
     status = Signal(str)            # one-line status (layout, dvdisaster progress …)
     layout_ready = Signal(object)   # discread.Layout + source name
+    fix_progress = Signal(dict)     # dvdisaster -f: pct, rebuilt, total, elapsed_s, eta_s, threads
     finished_read = Signal(dict)
     failed = Signal(str)
 
@@ -217,6 +218,7 @@ class DiscReadWorker(QThread):
         every lost sector whose block index (sector mod layer) lies below p is rebuilt.
         These marks are tentative until dvdisaster reports success."""
         import re
+        import time
 
         import numpy as np
 
@@ -225,21 +227,32 @@ class DiscReadWorker(QThread):
         L = (self.reader.lay.layer if self.reader is not None and self.reader.lay.layer
              else (m.size // R.GF if m is not None and m.size % R.GF == 0 else None))
         done = [0]
+        total = int(np.count_nonzero(m == R.MISSING)) if m is not None else 0
+        rebuilt = [0]
+        t0 = time.monotonic()
+        threads = self.threads or R.cpu_threads()
+        self.fix_progress.emit({"pct": 0.0, "rebuilt": 0, "total": total, "elapsed_s": 0.0,
+                                "eta_s": None, "threads": threads})
 
         def cb(line: str) -> None:
             self.status.emit(line)
-            if m is None or not L:
-                return
             g = re.search(r"Ecc progress:\s*([\d.]+)%", line)
             if not g:
                 return
-            upto = min(L, int(float(g.group(1)) / 100.0 * L))
-            if upto <= done[0]:
-                return
-            idx = np.flatnonzero(m == R.MISSING)
-            sel = idx[(idx % L >= done[0]) & (idx % L < upto)]
-            m[sel] = R.REPAIRED
-            done[0] = upto
+            pct = float(g.group(1))
+            if m is not None and L:
+                upto = min(L, int(pct / 100.0 * L))
+                if upto > done[0]:
+                    idx = np.flatnonzero(m == R.MISSING)
+                    sel = idx[(idx % L >= done[0]) & (idx % L < upto)]
+                    m[sel] = R.REPAIRED
+                    rebuilt[0] += sel.size
+                    done[0] = upto
+            el = time.monotonic() - t0
+            # remaining time only from the measured rate (elapsed ÷ done × left)
+            eta = el * (100.0 - pct) / pct if pct >= 1.0 else None
+            self.fix_progress.emit({"pct": pct, "rebuilt": rebuilt[0], "total": total,
+                                    "elapsed_s": el, "eta_s": eta, "threads": threads})
         return cb
 
     def run(self) -> None:
@@ -301,7 +314,13 @@ class DiscReadWorker(QThread):
                     return
                 t = {"crc_sectors": []}          # dvdisaster -f reports CRC errors itself
             self.status.emit("Repairing with dvdisaster -f …")
+            t_fix = time.monotonic()
             fix = R.dvd_fix(image, self._fix_progress_cb(), threads=self.threads)
+            n_lost = int(np.count_nonzero((self.map == R.MISSING) | (self.map == R.REPAIRED)))
+            self.fix_progress.emit({"done": True, "ok": fix["ok"], "pct": 100.0 if fix["ok"] else None,
+                                    "rebuilt": n_lost if fix["ok"] else 0, "total": n_lost,
+                                    "elapsed_s": time.monotonic() - t_fix, "eta_s": 0,
+                                    "threads": self.threads or R.cpu_threads()})
             crc = sorted(set(t["crc_sectors"]) | set(fix["crc_sectors"]))
             R.apply_test_result(self.map, crc)
             if fix["ok"]:

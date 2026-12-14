@@ -3,7 +3,7 @@
 ;   python packaging\build.py --edition rescue   →  ISCC /DEdition=rescue packaging\bdpack.iss
 ; Output: packaging\Output\bdpack-<version>-setup.exe / bdpack-rescue-<version>-setup.exe
 
-#define AppVersion "0.3.2"
+#define AppVersion "0.3.3"
 #ifndef Edition
   #define Edition "full"
 #endif
