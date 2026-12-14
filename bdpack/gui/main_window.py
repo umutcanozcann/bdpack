@@ -1220,6 +1220,25 @@ class MainWindow(QMainWindow):
             "QProgressBar::chunk { border-radius: 5px; background: #d9822b; }")
         right.addWidget(self.lbl_need)
         right.addWidget(self.pb_need)
+        # dvdisaster repair: its own bar with rebuilt sectors, rate and remaining time
+        self.lbl_fix = QLabel("Still to rebuild by dvdisaster")
+        self.lbl_fix.setObjectName("hint")
+        self.pb_fix = QProgressBar()
+        self.pb_fix.setRange(0, 1000)
+        self.pb_fix.setTextVisible(True)
+        self.pb_fix.setFixedHeight(28)
+        self.pb_fix.setStyleSheet(
+            "QProgressBar { border: 1px solid #d8dde6; border-radius: 6px; background: #f4f6fa;"
+            " text-align: center; font-size: 12px; font-weight: 600; color: #1f2937;"
+            " min-height: 26px; max-height: 28px; }"
+            "QProgressBar::chunk { border-radius: 5px; background: #5b8def; }")
+        self.lbl_fix_detail = QLabel("")
+        self.lbl_fix_detail.setObjectName("hint")
+        self.lbl_fix_detail.setWordWrap(True)
+        right.addWidget(self.lbl_fix)
+        right.addWidget(self.pb_fix)
+        right.addWidget(self.lbl_fix_detail)
+        self._fix_bar_visible(False)
         right.addSpacing(8)
         self._need_bar_visible(self.chk_stop_repairable.isChecked())
         self.rd = {}
@@ -1705,6 +1724,8 @@ class MainWindow(QMainWindow):
         self.recovery_bar.reset()
         self.pb_need.setValue(1000)
         self.pb_need.setFormat("waiting for the RS03 parameters")
+        self._fix_bar_visible(False)
+        self.pb_fix.setValue(0)
         self.sector_map.set_map(None)
         self._log_seen = 0
         w = DiscReadWorker(source, out, stop_when_repairable=self.chk_stop_repairable.isChecked(),
@@ -1713,6 +1734,7 @@ class MainWindow(QMainWindow):
         w.stats.connect(self._on_read_stats)
         w.status.connect(self._on_read_status)
         w.layout_ready.connect(self._on_layout)
+        w.fix_progress.connect(self._on_fix_progress)
         w.finished_read.connect(self._on_read_done)
         w.failed.connect(self._on_read_failed)
         self.worker_read = w
@@ -1759,8 +1781,12 @@ class MainWindow(QMainWindow):
             label = {"Ecc progress": "dvdisaster -f · repairing",
                      "testing sectors": "dvdisaster -t · testing sectors",
                      "Ecc block test": "dvdisaster -t · testing ECC blocks"}[m.group(1)]
-            self.rd["phase"].setText(f"{label} {float(m.group(2)):.1f}%")
-            self.pb_read.setValue(int(10 * float(m.group(2))))
+            if m.group(1) == "Ecc progress":     # counts down like the bar
+                self.rd["phase"].setText(f"{label} · {100 - float(m.group(2)):.1f} % left")
+            else:
+                self.rd["phase"].setText(f"{label} {float(m.group(2)):.1f}%")
+            if m.group(1) != "Ecc progress":    # -f has its own bar (_on_fix_progress)
+                self.pb_read.setValue(int(10 * float(m.group(2))))
             return
         if any(k in clean for k in ("repaired sectors:", "Ecc block test", "tested")):
             return                              # long per-block progress lists
@@ -1790,6 +1816,48 @@ class MainWindow(QMainWindow):
         for e in new:
             self.txt_read_log.appendPlainText(e)
         self._log_seen = len(st.events)
+
+    def _fix_bar_visible(self, on: bool) -> None:
+        for wdg in (self.lbl_fix, self.pb_fix, self.lbl_fix_detail):
+            wdg.setVisible(on)
+
+    def _on_fix_progress(self, d: dict) -> None:
+        """Live dvdisaster -f progress: bar, rebuilt / lost sectors, rate, elapsed and the
+        remaining time measured from the rate so far."""
+        from ..discread import fmt_eta
+        self._fix_bar_visible(True)
+        pct, total, el = d.get("pct"), d.get("total", 0), d.get("elapsed_s", 0.0)
+        rebuilt = d.get("rebuilt", 0)
+        # counts DOWN like the "still needed" bar: 100 % of the lost sectors at the
+        # start, 0 % when dvdisaster has rebuilt every one of them
+        if d.get("done"):
+            ok = d.get("ok")
+            if ok:
+                self.pb_fix.setValue(0)
+                self.pb_fix.setFormat(f"0 % — all {total:,} lost sectors rebuilt in {fmt_eta(el)}")
+                self.lbl_fix.setText("Still to rebuild by dvdisaster — done")
+                self.lbl_fix_detail.setText(
+                    f"{d.get('threads')} threads · {rebuilt * 2048 / 1e6 / max(el, 1e-6):.1f} MB/s")
+                self.rd["repaired"].setText(f"{total:,}")
+                self.rd["missing"].setText("0")
+            else:
+                self.pb_fix.setFormat("repair FAILED — see the log")
+                self.lbl_fix.setText("Still to rebuild by dvdisaster — repair failed")
+            return
+        left_pct = max(0.0, 100.0 - (pct or 0.0))
+        left = max(0, total - rebuilt)
+        eta = d.get("eta_s")
+        self.lbl_fix.setText("Still to rebuild by dvdisaster")
+        self.pb_fix.setValue(int(round(10 * left_pct)))
+        self.pb_fix.setFormat(f"{left_pct:.1f} % · {left:,} sectors still to rebuild · "
+                              + (f"about {fmt_eta(eta)} left" if eta is not None
+                                 else "time left: measuring"))
+        rate = rebuilt * 2048 / 1e6 / el if el > 0 else 0.0
+        self.lbl_fix_detail.setText(f"{rebuilt:,} of {total:,} rebuilt · {d.get('threads')} "
+                                    f"threads · {rate:.1f} MB/s · elapsed {fmt_eta(el)}")
+        self.rd["repaired"].setText(f"{rebuilt:,}")
+        self.rd["missing"].setText(f"{left:,}")
+        self.rd["eta"].setText("—")
 
     def _need_bar_visible(self, on: bool) -> None:
         self.lbl_need.setVisible(on)

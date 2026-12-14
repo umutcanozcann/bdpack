@@ -287,6 +287,53 @@ def test_repair_progress_turns_lost_sectors_blue_live(app, tmp_path):
     win.close()
 
 
+def test_repair_bar_shows_rebuilt_sectors_rate_and_remaining_time(app, tmp_path):
+    """While dvdisaster -f runs the Restore page shows its own bar: percent, rebuilt /
+    lost sectors, threads, rate, elapsed and the remaining time from the measured rate
+    ("measuring" until 1 %); Repaired / Missing follow live; at the end: finished."""
+    import numpy as np
+
+    from bdpack import discread as R
+    from bdpack.gui.main_window import MainWindow
+    from bdpack.gui.workers import DiscReadWorker
+    L = 1000
+    win = MainWindow()
+    win.show()
+    assert win.pb_fix.isHidden()                             # hidden until the repair starts
+    w = DiscReadWorker(("image", str(tmp_path / "x.iso")), tmp_path, threads=8)
+    got = []
+    w.fix_progress.connect(got.append)
+    w.fix_progress.connect(win._on_fix_progress)
+    w.map = np.full(R.GF * L, R.GOOD, np.uint8)
+    w.map[np.arange(0, R.GF * L, 5)] = R.MISSING
+    total = int((w.map == R.MISSING).sum())
+    cb = w._fix_progress_cb()
+    assert not win.pb_fix.isHidden() and win.pb_fix.value() == 1000
+    assert "measuring" in win.pb_fix.format()
+    cb("Ecc progress:  50.0%")
+    d = got[-1]
+    assert d["total"] == total and d["threads"] == 8
+    assert d["rebuilt"] == int((w.map == R.REPAIRED).sum()) and 0 < d["rebuilt"] < total
+    assert d["eta_s"] is not None
+    # counts down: 50 % still to rebuild, with the sectors left and the time left
+    assert win.pb_fix.value() == 500
+    assert f"50.0 % · {total - d['rebuilt']:,} sectors still to rebuild" in win.pb_fix.format()
+    assert "left" in win.pb_fix.format()
+    txt = win.lbl_fix_detail.text()
+    assert f"of {total:,} rebuilt" in txt and "8 threads" in txt and "MB/s" in txt
+    assert win.rd["repaired"].text() == f"{d['rebuilt']:,}"
+    assert win.rd["missing"].text() == f"{total - d['rebuilt']:,}"
+    cb("Ecc progress:  80.0%")
+    assert win.pb_fix.value() == 200                          # always falling
+    assert int(win.rd["missing"].text().replace(",", "")) < total - d["rebuilt"]
+    win._on_fix_progress({"done": True, "ok": True, "pct": 100.0, "rebuilt": total,
+                          "total": total, "elapsed_s": 75.0, "eta_s": 0, "threads": 8})
+    assert win.pb_fix.value() == 0
+    assert win.pb_fix.format() == f"0 % — all {total:,} lost sectors rebuilt in 1min 15s"
+    assert "done" in win.lbl_fix.text() and win.rd["missing"].text() == "0"
+    win.close()
+
+
 def test_read_page_images_a_plain_disc_with_hashes_and_report(app, tmp_path):
     """The Read page images a disc without dvdisaster data (here a plain 6 MB file
     read like a DVD with one unreadable ECC block): zero-filled gaps, MD5/SHA-1/SHA-256
