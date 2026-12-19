@@ -1,0 +1,13 @@
+{
+ " (Windows asks for a restart)": " (Windows yeniden başlatma istiyor)",
+ "bound to WinUSB": "WinUSB'ye bağlandı",
+ "could not set the device class ({code}) — administrator rights are required": "aygıt sınıfı ayarlanamadı ({code}) — yönetici hakları gerekiyor",
+ "device {device} not found ({code})": "{device} aygıtı bulunamadı ({code})",
+ "given back to Windows ({output})": "Windows'a geri verildi ({output})",
+ "no result from the elevated helper": "yönetici yetkili yardımcıdan sonuç gelmedi",
+ "pnputil /remove-device failed: {output}": "pnputil /remove-device başarısız: {output}",
+ "the WinUsb Device model was not found in winusb.inf": "winusb.inf içinde WinUsb Device modeli bulunamadı",
+ "the administrator prompt was declined or could not be shown": "yönetici izni istemi reddedildi ya da gösterilemedi",
+ "{api} failed ({code})": "{api} başarısız ({code})",
+ "{inf} not found — this Windows has no inbox WinUSB": "{inf} bulunamadı — bu Windows'ta yerleşik WinUSB yok"
+}

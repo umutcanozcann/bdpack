@@ -34,6 +34,8 @@ from typing import Callable
 
 import numpy as np
 
+from .i18n import N_, _, num
+
 SECTOR = 2048
 GF = 255
 
@@ -92,6 +94,10 @@ class ReadError(Exception):
     def __init__(self, lba: int, n: int, detail: str = "", kind: str = "medium"):
         super().__init__(f"read error at {lba:,}+{n}: {detail}")
         self.lba, self.n, self.detail, self.kind = lba, n, detail, kind
+
+
+#: ReadError.kind as shown in the log
+_KIND_TEXT = {"medium": N_("medium"), "transient": N_("transient")}
 
 
 def _classify(detail: str) -> str:
@@ -157,29 +163,30 @@ class DriveSource:
         internal re-reads (255), the lowest read speed, START UNIT, then up to 60 s of
         TEST UNIT READY. The drive's own settings come back in set_fast()/close().
         It cannot help a drive that fails to focus on the disc at all (04/09/xx)."""
-        self.mount_log = [f"not ready: {why}"]
+        self.mount_log = [_("not ready: {why}").format(why=why)]
         try:
             if self._orig_page is None:
                 self._orig_page = self.drive.read_retry_page()
-            self.mount_log.append(f"retries 255: {self.drive.set_read_retries(255)}")
-            self.mount_log.append(f"lowest speed: {self.drive.set_read_speed(1)}")
+            self.mount_log.append(_("retries 255: {ok}").format(
+                ok=self.drive.set_read_retries(255)))
+            self.mount_log.append(_("lowest speed: {ok}").format(ok=self.drive.set_read_speed(1)))
             try:
                 self.drive.send(bytes([0x1B, 0, 0, 0, 0x01, 0]), 0, timeout=60)
-                self.mount_log.append("START UNIT: ok")
+                self.mount_log.append(_("START UNIT: ok"))
             except Exception as exc:  # noqa: BLE001
-                self.mount_log.append(f"START UNIT: {str(exc)[:80]}")
+                self.mount_log.append(_("START UNIT: {error}").format(error=str(exc)[:80]))
             t0 = time.time()
             while time.time() - t0 < 60:
                 ok, why = self.drive.test_unit_ready()
                 if ok:
-                    self.mount_log.append(f"ready after {time.time() - t0:.0f} s")
+                    self.mount_log.append(_("ready after {s:.0f} s").format(s=time.time() - t0))
                     return True, "ready"
                 if "focus" in why or why == "no disc":
                     break
                 time.sleep(1.0)
-            self.mount_log.append(f"still not ready: {why}")
+            self.mount_log.append(_("still not ready: {why}").format(why=why))
         except Exception as exc:  # noqa: BLE001
-            self.mount_log.append(f"mount assist failed: {exc}")
+            self.mount_log.append(_("mount assist failed: {error}").format(error=exc))
         return False, why
 
     def set_fast(self, fast: bool) -> str:
@@ -192,14 +199,15 @@ class DriveSource:
             if self._orig_page is None:
                 self._orig_page = self.drive.read_retry_page()
             ok = self.drive.set_read_retries(0)
-            how = "streaming reads" if self.allow_streaming else "plain reads"
-            return (f"drive retries set to 0, {how}, {self.fast_timeout_s} s per command" if ok
-                    else f"drive refused the retry setting — {how}, "
-                         f"{self.fast_timeout_s} s per command")
+            how = _("streaming reads") if self.allow_streaming else _("plain reads")
+            return (_("drive retries set to 0, {how}, {s} s per command").format(
+                        how=how, s=self.fast_timeout_s) if ok
+                    else _("drive refused the retry setting — {how}, {s} s per command").format(
+                        how=how, s=self.fast_timeout_s))
         self.timeout_s = 60
         if self._orig_page is not None:
             self.drive.set_read_retries(None, self._orig_page)
-        return "drive retry setting restored"
+        return _("drive retry setting restored")
 
     def read(self, lba: int, n: int) -> bytes:
         from .mmc import MmcError
@@ -223,7 +231,7 @@ class DriveSource:
         own recovery; wait until TEST UNIT READY succeeds. Returns the seconds waited."""
         t0 = time.time()
         while time.time() - t0 < limit_s:
-            ok, _ = self.drive.test_unit_ready()
+            ok, _why = self.drive.test_unit_ready()
             if ok:
                 return time.time() - t0
             time.sleep(0.3)
@@ -264,7 +272,7 @@ class SimulatedSource:
         self.capacity = self.path.stat().st_size // SECTOR
         self.kind = kind
         self.profile = f"simulated {kind}"
-        self.name = f"simulated disc · {self.path.name}"
+        self.name = _("simulated disc · {name}").format(name=self.path.name)
         self.bad = np.zeros(self.capacity, bool)
         for a, b in bad:
             self.bad[a:b + 1] = True
@@ -322,7 +330,7 @@ class Layout:
 
 
 def _read_retry(src, lba: int, n: int, tries: int = 3) -> bytes | None:
-    for _ in range(tries):
+    for _attempt in range(tries):
         try:
             return src.read(lba, n)
         except ReadError:
@@ -344,12 +352,13 @@ def quick_layout(src, media: dict[str, int] | None = None) -> Layout:
     fit = [c for c in cands if c <= src.capacity]
     if fit and src.capacity - fit[-1] < 0.02 * src.capacity:
         image = fit[-1]
-        note = (f"image size {image:,} sectors from the drive capacity "
-                f"({src.capacity:,}); RS03 parameters are taken from the sectors read")
+        note = _("image size {image:,} sectors from the drive capacity ({capacity:,}); "
+                 "RS03 parameters are taken from the sectors read").format(
+            image=image, capacity=src.capacity)
     else:
         image = src.capacity
-        note = (f"capacity {src.capacity:,} sectors matches no RS03 medium preset — "
-                "the whole disc is read")
+        note = _("capacity {capacity:,} sectors matches no RS03 medium preset — "
+                 "the whole disc is read").format(capacity=src.capacity)
     layer = image // GF if image % GF == 0 else None
     return Layout(image, None, None, layer, "", note)
 
@@ -358,8 +367,8 @@ def plain_layout(src) -> Layout:
     """Any data disc (BD / DVD / CD, 2048-byte sectors) without dvdisaster data: the
     image is exactly the drive's READ CAPACITY; no RS03 verdicts."""
     return Layout(image_sectors=int(src.capacity), iso_sectors=None, roots=None, layer=None,
-                  note=f"plain read: {int(src.capacity):,} sectors (READ CAPACITY), "
-                       "no dvdisaster data expected")
+                  note=_("plain read: {n:,} sectors (READ CAPACITY), "
+                         "no dvdisaster data expected").format(n=int(src.capacity)))
 
 
 def unreadable_ranges(m: np.ndarray) -> list[tuple[int, int]]:
@@ -386,7 +395,7 @@ def detect_layout(src, media: dict[str, int] | None = None) -> Layout:
         iso = struct.unpack("<I", pvd[80:84])[0]
         label = pvd[40:72].decode("ascii", "replace").strip()
     else:
-        notes.append("ISO volume descriptor unreadable")
+        notes.append(_("ISO volume descriptor unreadable"))
     roots = layer = None
     if iso:
         hdr = _read_retry(src, iso, 2)
@@ -394,7 +403,7 @@ def detect_layout(src, media: dict[str, int] | None = None) -> Layout:
             roots = struct.unpack("<i", hdr[80:84])[0]
             layer = struct.unpack("<q", hdr[120:128])[0]
         else:
-            notes.append("RS03 header unreadable or absent")
+            notes.append(_("RS03 header unreadable or absent"))
     if layer:
         image = GF * layer
     else:
@@ -402,12 +411,13 @@ def detect_layout(src, media: dict[str, int] | None = None) -> Layout:
         fit = [c for c in cands if c <= src.capacity]
         image = fit[-1] if fit and src.capacity - fit[-1] < 0.02 * src.capacity else src.capacity
         layer = image // GF if image % GF == 0 else None
-        notes.append(f"image size taken from the drive capacity ({src.capacity:,} sectors)")
+        notes.append(_("image size taken from the drive capacity ({capacity:,} sectors)").format(
+            capacity=src.capacity))
     if roots is None and layer:
         r = _roots_from_crc_layer(src, layer)
         if r:
             roots, iso = r[0], iso or r[1]
-            notes.append(f"roots {roots} recovered from the RS03 CRC layer")
+            notes.append(_("roots {roots} recovered from the RS03 CRC layer").format(roots=roots))
     return Layout(image, iso, roots, layer, label or "", "; ".join(notes))
 
 
@@ -544,9 +554,9 @@ class Reader:
         x = self.speeds[level]
         kbps = None if x is None else x * ONE_X.get(self.kind, 4495)
         ok = self.src.set_speed(kbps)
-        self.st.speed_label = "max" if x is None else f"{x}x"
+        self.st.speed_label = _("max") if x is None else f"{x}x"
         if not ok:
-            self.event(f"drive did not accept speed {self.st.speed_label}")
+            self.event(_("drive did not accept speed {speed}").format(speed=self.st.speed_label))
 
     def _write(self, lba: int, data: bytes) -> None:
         self.fh.seek(lba * SECTOR)
@@ -654,17 +664,19 @@ class Reader:
                 if tag == 8:                          # terminating descriptor
                     break
         if not ends:
-            self.event("no ISO 9660 / UDF volume found — reading to the drive's capacity")
+            self.event(_("no ISO 9660 / UDF volume found — reading to the drive's capacity"))
             return
         name, end = max(ends, key=lambda x: x[1])
-        found = " + ".join(f"{k} {v:,}" for k, v in ends)
+        found = " + ".join(f"{k} {num(v, ',')}" for k, v in ends)
         self.fs_info = {"end": end, "found": found, "capacity": self.N}
         if end >= self.N:
-            self.event(f"file system ({found} sectors) fills the disc to its capacity")
+            self.event(_("file system ({found} sectors) fills the disc to its capacity").format(
+                found=found))
             return
-        self.event(f"data area ends at sector {end:,} ({found}); the drive reports "
-                   f"{self.N:,} — reading stops at the data end, the image is trimmed to "
-                   f"{end * SECTOR:,} bytes")
+        self.event(_("data area ends at sector {end:,} ({found}); the drive reports "
+                     "{capacity:,} — reading stops at the data end, the image is trimmed to "
+                     "{nbytes:,} bytes").format(end=end, found=found, capacity=self.N,
+                                               nbytes=end * SECTOR))
         self.N = end
         self.st.total = end
 
@@ -680,20 +692,21 @@ class Reader:
         iso, L, d = self.lay.iso_sectors, self.lay.layer, self.dblock
         ndata = max(-(-(iso + 2) // L), 84) + 1
         r_rule = GF - ndata
-        for where, lba in (("ECC header", iso), ("CRC layer", (254 - r_rule) * L)):
+        for where, lba in ((N_("ECC header"), iso), (N_("CRC layer"), (254 - r_rule) * L)):
             a = lba - lba % d
             if 0 <= a < self.N and self.map[a] == UNREAD:
                 n = min(d, self.N - a)
                 if not self._try(a, n):
                     self.map[a:a + n] = MISSING
-                    self.event(f"{where} at {lba:,} unreadable")
+                    self.event(_("{where} at {lba:,} unreadable").format(where=_(where), lba=lba))
             self._learn_layout()
             if self.lay.roots is not None:
                 return
         self.lay.roots = r_rule
         self.st.roots = r_rule
-        self.event(f"roots {r_rule} computed from the ISO size ({iso:,} sectors) with "
-                   "dvdisaster's rule — header and CRC layer not readable yet")
+        self.event(_("roots {roots} computed from the ISO size ({iso:,} sectors) with "
+                     "dvdisaster's rule — header and CRC layer not readable yet").format(
+            roots=r_rule, iso=iso))
 
     def _learn_layout(self) -> None:
         """roots / ISO size from sectors already read (no extra disc access)."""
@@ -710,7 +723,8 @@ class Reader:
             L = struct.unpack("<q", hdr[120:128])[0]
             if L == self.lay.layer:
                 self.lay.roots = r
-                self.event(f"RS03 header read: roots {r}, layer {L:,}, ISO {iso:,} sectors")
+                self.event(_("RS03 header read: roots {roots}, layer {layer:,}, ISO {iso:,} sectors")
+                           .format(roots=r, layer=L, iso=iso))
         L = self.lay.layer
         if self.lay.roots is None and L:
             for r in range(8, 171):                 # CRC layer = layer 254 − r
@@ -722,11 +736,12 @@ class Reader:
                 if b[1024:1040] == b"*dvdisaster*RS03"                         and struct.unpack("<i", b[1104:1108])[0] == r                         and struct.unpack("<q", b[1112:1120])[0] == L:
                     self.lay.roots = r
                     self.lay.iso_sectors = self.lay.iso_sectors or                         struct.unpack("<q", b[1088:1096])[0]
-                    self.event(f"RS03 parameters from the CRC layer: roots {r}, layer {L:,}")
+                    self.event(_("RS03 parameters from the CRC layer: roots {roots}, "
+                                 "layer {layer:,}").format(roots=r, layer=L))
                     break
         if self.lay.roots is None:
-            self.event("RS03 parameters not found in the sectors read — every missing "
-                       "sector will be retried")
+            self.event(_("RS03 parameters not found in the sectors read — every missing "
+                         "sector will be retried"))
         self.st.roots = self.lay.roots
 
     # ------------------------------------------------------------- passes
@@ -744,7 +759,8 @@ class Reader:
                 if e.kind != "transient" or attempt == 2:
                     if self._errors_logged < 25:
                         self._errors_logged += 1
-                        self.event(f"  drive: {e.detail[:110]} ({e.kind})")
+                        self.event(_("  drive: {detail} ({kind})").format(
+                            detail=e.detail[:110], kind=_(_KIND_TEXT.get(e.kind, e.kind))))
                     self.failed[lba:lba + n] = True
                     return False
                 if "sense 04/" in e.detail:       # HARDWARE ERROR: give the drive a rest
@@ -752,8 +768,9 @@ class Reader:
                     time.sleep(min(10.0, 2.0 * self._hw_errors))
                 wr = getattr(self.src, "wait_ready", None)
                 waited = wr() if wr else 0.0
-                self.event(f"  drive busy at {lba:,} ({e.detail[:70]}) — waited {waited:.1f} s "
-                           "until ready, reading again")
+                self.event(_("  drive busy at {lba:,} ({detail}) — waited {waited:.1f} s "
+                             "until ready, reading again").format(
+                    lba=lba, detail=e.detail[:70], waited=waited))
             finally:
                 self._read_started = None
         if len(data) < n * SECTOR:
@@ -791,7 +808,8 @@ class Reader:
             self.last_error = e.detail
             if self._errors_logged < 25:
                 self._errors_logged += 1
-                self.event(f"  drive: {e.detail[:110]} ({e.kind}, {dt:.1f} s)")
+                self.event(_("  drive: {detail} ({kind}, {dt:.1f} s)").format(
+                    detail=e.detail[:110], kind=_(_KIND_TEXT.get(e.kind, e.kind)), dt=dt))
             low = e.detail.lower()
             if e.kind == "medium" or ("sense 04/" in low and "sense 04/09/" not in low
                                       and dt >= 0.2):
@@ -815,8 +833,8 @@ class Reader:
         in lightly scratched areas it stays at one drive block and loses little.
         Skipped sectors are not lost: pass 2 reads them, and stops as soon as every
         ECC block is within roots."""
-        self.st.phase, self.st.stage = "pass 1 · sweep", "pass1"
-        self.event("pass 1: sweep at full speed, skipping damaged zones")
+        self.st.phase, self.st.stage = _("pass 1 · sweep"), "pass1"
+        self.event(_("pass 1: sweep at full speed, skipping damaged zones"))
         self._speed(0, force=True)
         pos, block, skip, good_run = 0, self.dblock * 2, self.dblock, 0
         while pos < self.N and not self.stop.is_set():
@@ -841,7 +859,8 @@ class Reader:
                 skip = max(self.dblock, int(skip * 0.85))
                 if self.level > 0 and good_run >= 8192:      # 16 MB healthy → faster
                     self._speed(self.level - 1)
-                    self.event(f"healthy area — speed up to {self.st.speed_label}")
+                    self.event(_("healthy area — speed up to {speed}").format(
+                        speed=self.st.speed_label))
                     good_run = 0
             else:
                 # fast pass: never slow down here — mark, jump ahead, come back later
@@ -851,8 +870,9 @@ class Reader:
                 good_run = 0
                 s_end = min(self.N, pos + n + skip)
                 self.map[pos + n:s_end][self.map[pos + n:s_end] == UNREAD] = SKIPPED
-                self.event(f"read error at {pos:,} ({self._fail_times[-1]:.1f} s) — skip "
-                           f"{s_end - pos - n:,} sectors, come back later")
+                self.event(_("read error at {pos:,} ({secs:.1f} s) — skip {n:,} sectors, "
+                             "come back later").format(pos=pos, secs=self._fail_times[-1],
+                                                       n=s_end - pos - n))
                 pos = s_end
                 block = self.dblock
                 skip = min(self.max_skip, skip * 2)
@@ -865,36 +885,42 @@ class Reader:
         lost = int(self.N - c[GOOD] - c[CRC])
         ft = self._fail_times
         avg = sum(ft) / len(ft) if ft else 0.0
-        self.event(f"pass 1 finished: good {int(c[GOOD]):,} · missing {int(c[MISSING]):,} · "
-                   f"skipped {int(c[SKIPPED]):,} · read errors {len(ft):,} "
-                   f"(avg {avg:.1f} s each)")
+        self.event(_("pass 1 finished: good {good:,} · missing {missing:,} · skipped {skipped:,} "
+                     "· read errors {errors:,} (avg {avg:.1f} s each)").format(
+            good=int(c[GOOD]), missing=int(c[MISSING]), skipped=int(c[SKIPPED]),
+            errors=len(ft), avg=avg))
         self._learn_layout()
         L, r = self.lay.layer, self.lay.roots
         if self.plain:
-            self.event(f"plain read (no dvdisaster data): {lost:,} sectors not read yet "
-                       f"or unreadable ({100 * lost / max(1, self.N):.3f}%)")
+            self.event(_("plain read (no dvdisaster data): {lost:,} sectors not read yet "
+                         "or unreadable ({pct:.3f}%)").format(lost=lost,
+                                                             pct=100 * lost / max(1, self.N)))
             return
         if not L or r is None:
-            self.event("repairability unknown — RS03 parameters not found yet")
+            self.event(_("repairability unknown — RS03 parameters not found yet"))
             return
         unread = int(c[UNREAD])
         if unread:
-            self.event(f"pass 1 stopped early: {unread:,} sectors never read count as lost")
+            self.event(_("pass 1 stopped early: {unread:,} sectors never read count as lost")
+                       .format(unread=unread))
         # every sector that is not GOOD/CRC is an erasure for dvdisaster
         lost_idx = np.flatnonzero((self.map != GOOD) & (self.map != CRC))
         per = np.bincount(lost_idx % L, minlength=L) if lost_idx.size else np.zeros(L, int)
         over = int((per > r).sum())
         excess = int(np.clip(per - r, 0, None).sum())
         if over == 0:
-            self.event(f"repairable NOW: worst ECC block {int(per.max())}/{r} — "
-                       "dvdisaster can rebuild every lost sector")
+            self.event(_("repairable NOW: worst ECC block {worst}/{roots} — "
+                         "dvdisaster can rebuild every lost sector").format(
+                worst=int(per.max()), roots=r))
             return
         blocks_needed = max(1, excess // max(1, self.dblock) + 1)
         est = blocks_needed * max(avg, 3.0)
-        self.event(f"NOT repairable yet: {over:,} of {L:,} ECC blocks over the limit "
-                   f"(worst {int(per.max())}/{r}); at least {excess:,} lost sectors must be "
-                   f"read back ≈ {blocks_needed:,} drive blocks — if they fail like pass 1, "
-                   f"≈ {est / 60:.0f} min more; lost {lost:,} sectors in all")
+        self.event(_("NOT repairable yet: {over:,} of {total:,} ECC blocks over the limit "
+                     "(worst {worst}/{roots}); at least {excess:,} lost sectors must be "
+                     "read back ≈ {blocks:,} drive blocks — if they fail like pass 1, "
+                     "≈ {mins:.0f} min more; lost {lost:,} sectors in all").format(
+            over=over, total=L, worst=int(per.max()), roots=r, excess=excess,
+            blocks=blocks_needed, mins=est / 60, lost=lost))
 
     def _need(self) -> np.ndarray | None:
         """ECC block offsets that still exceed `roots` (None: roots unknown)."""
@@ -920,11 +946,12 @@ class Reader:
         A drive that turns away `refuse_limit` commands in a row without reading
         (cannot focus, not ready) stops the pass; nothing is marked bad for that."""
         first = self.leap0 == self._leap0_first
-        self.st.phase = "pass 1 · leap" if first else "refine · leap"
+        self.st.phase = _("pass 1 · leap") if first else _("refine · leap")
         self.st.stage = "pass1" if first else "refine"
         d = self.dblock
-        self.event(f"pass 1: leap sweep · block {d} · slow ≥ {self.slow_s * 1000:.0f} ms · "
-                   f"leap {self.leap0:,} → {self.leap_max:,} sectors")
+        self.event(_("pass 1: leap sweep · block {block} · slow ≥ {slow_ms:.0f} ms · "
+                     "leap {leap0:,} → {leap_max:,} sectors").format(
+            block=d, slow_ms=self.slow_s * 1000, leap0=self.leap0, leap_max=self.leap_max))
         self._speed(0, force=True)
         pos, jump, streak, refused = 0, self.leap0, 0, 0
         after_leap = True                       # the very first read includes the spin-up
@@ -957,8 +984,9 @@ class Reader:
                 refused += 1
                 if refused >= self.refuse_limit:
                     self.drive_refused = detail
-                    self.event(f"the drive turned away {refused} reads in a row without "
-                               f"reading ({detail[:80]}) — stopped; nothing marked bad")
+                    self.event(_("the drive turned away {n} reads in a row without reading "
+                                 "({detail}) — stopped; nothing marked bad").format(
+                        n=refused, detail=detail[:80]))
                     self.stop.set()
                     break
                 wr = getattr(self.src, "wait_ready", None)
@@ -994,15 +1022,16 @@ class Reader:
                 pos = leap(pos + n)
             self._tick()
             if (n_good + n_slow) % 64 == 0 and self._done_enough():
-                self.event(f"repairable at sector {pos:,} — every ECC block is within roots "
-                           f"{self.lay.roots} even counting the unread rest as lost; "
-                           "the sweep stops here")
+                self.event(_("repairable at sector {pos:,} — every ECC block is within roots "
+                             "{roots} even counting the unread rest as lost; "
+                             "the sweep stops here").format(pos=pos, roots=self.lay.roots))
                 break
         lat = np.array([x[1] for x in self.latencies]) if self.latencies else np.zeros(1)
-        self.event(f"leap sweep: {n_good:,} good blocks, {n_slow:,} slow (internal re-reads), "
-                   f"{n_bad:,} unreadable, {n_leaps:,} leaps · read time median "
-                   f"{np.median(lat) * 1000:.0f} ms, 95 % {np.percentile(lat, 95) * 1000:.0f} ms, "
-                   f"max {lat.max() * 1000:.0f} ms")
+        self.event(_("leap sweep: {good:,} good blocks, {slow:,} slow (internal re-reads), "
+                     "{bad:,} unreadable, {leaps:,} leaps · read time median {median:.0f} ms, "
+                     "95 % {p95:.0f} ms, max {top:.0f} ms").format(
+            good=n_good, slow=n_slow, bad=n_bad, leaps=n_leaps, median=np.median(lat) * 1000,
+            p95=np.percentile(lat, 95) * 1000, top=lat.max() * 1000))
         if self.drive_refused is None:
             self._report_after_pass1()
 
@@ -1046,8 +1075,9 @@ class Reader:
                 if not left.any() and not cd_last:
                     continue
                 self.map[left] = UNREAD
-                self.event(f"refine sweep {k}/{len(self.REFINE_LEAPS)}: {int(left.sum()):,} "
-                           f"leapt-over sectors · leap {l0:,} sectors")
+                self.event(_("refine sweep {k}/{n}: {sectors:,} leapt-over sectors · "
+                             "leap {leap:,} sectors").format(
+                    k=k, n=len(self.REFINE_LEAPS), sectors=int(left.sum()), leap=l0))
                 self.leap0, self.leap_max = l0, max(l0, min(self.leap_max, l0 * 32))
                 if k == len(self.REFINE_LEAPS) and self.kind == "CD" and self.dblock > 1:
                     # CD has no cluster: the last sweep goes sector by sector, failed
@@ -1056,15 +1086,16 @@ class Reader:
                     self.leap0 = self.leap_max = 0      # every sector is tried once, no leaps
                     again = self.map == MISSING
                     self.map[again] = UNREAD
-                    self.event(f"last refine sweep reads CD sectors one by one "
-                               f"({int(again.sum()):,} sectors of failed blocks again)")
+                    self.event(_("last refine sweep reads CD sectors one by one "
+                                 "({n:,} sectors of failed blocks again)").format(
+                        n=int(again.sum())))
                 self.pass_leap()
                 self._save_map()
             return
         if self.plain:
             return
         if self.cnt is None or self.lay.roots is None:
-            self.event("fill: RS03 parameters unknown — reading the skipped areas in order")
+            self.event(_("fill: RS03 parameters unknown — reading the skipped areas in order"))
             self.pass2()
             return
         self.layer_order = self.fill_order()
@@ -1078,15 +1109,15 @@ class Reader:
         no jumps, the losses stay where they are. Stops as soon as dvdisaster can repair
         every block."""
         L, d = self.lay.layer, self.dblock
-        self.st.phase, self.st.stage = "layers · cheapest first", "layers"
-        self.event(f"layer mode: {len(self.layer_order)} layers in survey order, stop when "
-                   f"every ECC block is within roots {self.lay.roots}")
+        self.st.phase, self.st.stage = _("layers · cheapest first"), "layers"
+        self.event(_("layer mode: {n} layers in survey order, stop when every ECC block is "
+                     "within roots {roots}").format(n=len(self.layer_order), roots=self.lay.roots))
         self._speed(0, force=True)
         for k, li in enumerate(self.layer_order):
             if self.stop.is_set():
                 return
             if self._done_enough():
-                self.event(f"repairable after {k} layers — no further reading needed")
+                self.event(_("repairable after {k} layers — no further reading needed").format(k=k))
                 return
             a, b = li * L, (li + 1) * L
             t_l, e0, g0 = time.time(), self.st.errors, int((self.map[a:b] == GOOD).sum())
@@ -1112,27 +1143,29 @@ class Reader:
                 self._tick()
                 self._reads_in_fill = getattr(self, "_reads_in_fill", 0) + 1
                 if self._reads_in_fill % 64 == 0 and self._done_enough():
-                    self.event(f"repairable at sector {pos:,} — every ECC block is within "
-                               f"roots {self.lay.roots}; reading stops, the repair starts")
+                    self.event(_("repairable at sector {pos:,} — every ECC block is within "
+                                 "roots {roots}; reading stops, the repair starts").format(
+                        pos=pos, roots=self.lay.roots))
                     return
             got = int((self.map[a:b] == GOOD).sum()) - g0
-            self.event(f"layer {li} ({k + 1}/{len(self.layer_order)}): +{got:,} good, "
-                       f"{self.st.errors - e0} errors, {(time.time() - t_l) / 60:.1f} min · "
-                       f"worst ECC block now {int(self.cnt.max()) if self.cnt is not None else '?'}"
-                       f"/{self.lay.roots}")
+            self.event(_("layer {layer} ({k}/{n}): +{got:,} good, {errors} errors, "
+                         "{mins:.1f} min · worst ECC block now {worst}/{roots}").format(
+                layer=li, k=k + 1, n=len(self.layer_order), got=got, errors=self.st.errors - e0,
+                mins=(time.time() - t_l) / 60,
+                worst=int(self.cnt.max()) if self.cnt is not None else "?", roots=self.lay.roots))
             self._save_map()
             self._tick(force=True)
         if self._done_enough():
-            self.event("repairable — every ECC block is within roots")
+            self.event(_("repairable — every ECC block is within roots"))
         else:
-            self.event("all listed layers read — still NOT repairable")
+            self.event(_("all listed layers read — still NOT repairable"))
 
     def pass2(self) -> None:
-        self.st.phase, self.st.stage = "pass 2 · fill skipped areas", "pass2"
+        self.st.phase, self.st.stage = _("pass 2 · fill skipped areas"), "pass2"
         idx = np.nonzero(self.map == SKIPPED)[0]
         if idx.size == 0:
             return
-        self.event(f"pass 2: {idx.size:,} skipped sectors, moderate speed")
+        self.event(_("pass 2: {n:,} skipped sectors, moderate speed").format(n=idx.size))
         self._speed(min(2, len(self.speeds) - 1), force=True)
         brk = np.flatnonzero(np.diff(idx) != 1)
         runs = list(zip(np.r_[idx[0], idx[brk + 1]].tolist(), np.r_[idx[brk], idx[-1]].tolist()))
@@ -1148,13 +1181,15 @@ class Reader:
                 good_run += n
                 if self.level > 1 and good_run >= 2048:     # 4 MB healthy → faster
                     self._speed(self.level - 1)
-                    self.event(f"healthy stretch — speed up to {self.st.speed_label}")
+                    self.event(_("healthy stretch — speed up to {speed}").format(
+                        speed=self.st.speed_label))
                     good_run = 0
             else:
                 good_run = 0
                 if self.level < len(self.speeds) - 1:
                     self._speed(self.level + 1)
-                    self.event(f"read error at {a:,} — slow down to {self.st.speed_label}")
+                    self.event(_("read error at {lba:,} — slow down to {speed}").format(
+                        lba=a, speed=self.st.speed_label))
             if not ok:
                 if n > self.dblock:                          # narrow down to drive blocks
                     for b in range(a, a + n, self.dblock):
@@ -1166,12 +1201,12 @@ class Reader:
                 self.st.errors += 1
             self._tick()
             if self._done_enough():
-                self.event("every ECC block is within roots — skipped areas not needed")
+                self.event(_("every ECC block is within roots — skipped areas not needed"))
                 self.map[self.map == SKIPPED] = MISSING
                 return
 
     def pass3(self) -> None:
-        self.st.phase, self.st.stage = "pass 3 · scrape", "pass3"
+        self.st.phase, self.st.stage = _("pass 3 · scrape"), "pass3"
         for attempt in range(1, self.max_retries + 1):
             if self.stop.is_set() or self._done_enough():
                 return
@@ -1183,8 +1218,9 @@ class Reader:
             if miss.size == 0:
                 return
             self._speed(len(self.speeds) - 1, force=True)
-            self.event(f"pass 3, attempt {attempt}/{self.max_retries}: {miss.size:,} sectors "
-                       f"in ECC blocks over the limit, slowest speed")
+            self.event(_("pass 3, attempt {attempt}/{tries}: {n:,} sectors in ECC blocks over "
+                         "the limit, slowest speed").format(attempt=attempt, tries=self.max_retries,
+                                                           n=miss.size))
             blocks = np.unique(miss // self.dblock)
             for blk in blocks:
                 if self.stop.is_set():
@@ -1198,7 +1234,7 @@ class Reader:
                             self._try(s, 1)
                 self._tick()
                 if self._done_enough():
-                    self.event("every ECC block is within roots — reading stopped")
+                    self.event(_("every ECC block is within roots — reading stopped"))
                     return
 
     # ------------------------------------------------------------- main
@@ -1213,7 +1249,7 @@ class Reader:
             try:
                 self.event(f(on))
             except Exception as exc:  # noqa: BLE001
-                self.event(f"drive mode change failed: {exc}")
+                self.event(_("drive mode change failed: {error}").format(error=exc))
 
     def run(self) -> Stats:
         self._fast(True)                             # pass 1: no drive retries, skip at once
@@ -1230,16 +1266,17 @@ class Reader:
                         self.failed[:] = f
                         self.map[f & (self.map == UNREAD)] = MISSING   # tried, failed
                 self._recount()
-                self.event(f"resuming: {int((self.map == GOOD).sum()):,} sectors already read")
+                self.event(_("resuming: {n:,} sectors already read").format(
+                    n=int((self.map == GOOD).sum())))
         mode = "r+b" if resume else "w+b"
         with open(self.out, mode) as self.fh:
             if not resume:
                 t0 = time.time()
-                self.event(f"preparing the image file ({self.N * SECTOR / 1e9:.1f} GB) — "
-                           "Windows may take up to a minute before reading starts")
+                self.event(_("preparing the image file ({gb:.1f} GB) — Windows may take up to "
+                             "a minute before reading starts").format(gb=self.N * SECTOR / 1e9))
                 self._tick(force=True)
                 self.fh.truncate(self.N * SECTOR)
-                self.event(f"image file ready in {time.time() - t0:.0f} s")
+                self.event(_("image file ready in {s:.0f} s").format(s=time.time() - t0))
             try:
                 # index, not `p is not self.pass1`: every attribute access builds a new
                 # bound method, so that test was always true and pass 1 ran in slow mode
@@ -1257,8 +1294,8 @@ class Reader:
                         if getattr(self.src, "fast", False) and self.strategy != "leap":
                             self._fast(False)            # later passes: let the drive try
                     if i > 0 and self._done_enough():
-                        self.event("dvdisaster can already repair every ECC block — "
-                                   "no further reading needed")
+                        self.event(_("dvdisaster can already repair every ECC block — "
+                                     "no further reading needed"))
                         break
                     p()
                     self._save_map()
@@ -1274,8 +1311,8 @@ class Reader:
                 self._save_map()
         self.st.stage = ("refused" if self.drive_refused else
                          "stopped" if self.stop.is_set() else "done")
-        self.st.phase = ("drive not reading" if self.drive_refused else
-                         "stopped" if self.stop.is_set() else "read finished")
+        self.st.phase = (_("drive not reading") if self.drive_refused else
+                         _("stopped") if self.stop.is_set() else _("read finished"))
         self._tick(force=True)
         return self.st
 
@@ -1286,10 +1323,10 @@ class Reader:
         m[(m == UNREAD) | (m == SKIPPED)] = MISSING
         bad = np.nonzero(m == MISSING)[0]
         if bad.size and self.fill == "zero":
-            self.event(f"{bad.size:,} unreadable sectors left zero-filled")
+            self.event(_("{n:,} unreadable sectors left zero-filled").format(n=bad.size))
             return
         if bad.size:
-            self.event(f"writing dead sector markers for {bad.size:,} sectors")
+            self.event(_("writing dead sector markers for {n:,} sectors").format(n=bad.size))
         if bad.size == 0:
             return
         brk = np.flatnonzero(np.diff(bad) != 1)
@@ -1395,11 +1432,11 @@ class Device:
 
     def describe(self) -> str:
         if self.transport == "direct USB":
-            where = f"{self.name} · direct USB"
+            where = _("{name} · direct USB").format(name=self.name)
         else:
-            where = self.name + (f" ({self.letter})" if self.letter else " (no drive letter)")
-        disc = (f"{self.profile} · {self.capacity:,} sectors" if self.ready
-                else self.state)
+            where = self.name + (f" ({self.letter})" if self.letter else _(" (no drive letter)"))
+        disc = (_("{profile} · {n:,} sectors").format(profile=self.profile, n=self.capacity)
+                if self.ready else self.state)
         return f"{where} · {self.model} · {disc}"
 
 
@@ -1437,11 +1474,11 @@ def probe_device(path: str, letter: str | None = None, name: str = "",
             try:
                 dev.profile = d.profile()[1]
             except MmcError:
-                dev.profile = "unknown medium"
+                dev.profile = _("unknown medium")
             try:
                 dev.capacity = d.read_capacity()[0]
             except MmcError as exc:
-                dev.state = f"capacity unreadable ({exc})"
+                dev.state = _("capacity unreadable ({error})").format(error=exc)
     except MmcError as exc:
         dev.state = str(exc)
     finally:
@@ -1497,6 +1534,7 @@ def optical_devices(max_index: int = 32) -> list[Device]:
 
 def fmt_eta(s: float | None) -> str:
     if s is None or not math.isfinite(s):
-        return "measuring"
+        return _("measuring")
     s = int(s)
-    return f"{s // 3600}h {s % 3600 // 60:02d}min" if s >= 3600 else f"{s // 60}min {s % 60:02d}s"
+    return (_("{h}h {m:02d}min").format(h=s // 3600, m=s % 3600 // 60) if s >= 3600
+            else _("{m}min {s:02d}s").format(m=s // 60, s=s % 60))

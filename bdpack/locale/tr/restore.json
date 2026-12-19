@@ -1,0 +1,20 @@
+{
+ "  {part} disc {disc} → offset {offset:,} · ": "  {part} disk {disc} → konum {offset:,} · ",
+ " (not needed: {missing})": " (gerekmeyen: {missing})",
+ "NOT VERIFIED — the manifest has no hash (compression verification was off)": "DOĞRULANMADI — manifest'te özet yok (sıkıştırma doğrulaması kapalıydı)",
+ "a different file with this name exists; kept as .partial": "bu adla farklı bir dosya var; .partial olarak bırakıldı",
+ "disc image(s) missing: {which} of {n}": "eksik disk imajı: {n} diskten {which}",
+ "identical file already present": "aynı dosya zaten var",
+ "no part hash in manifest": "manifest'te parça özeti yok",
+ "restore cancelled": "geri yükleme iptal edildi",
+ "restore finished": "geri yükleme bitti",
+ "restore started · {n} source file(s) · discs {discs} of {total}": "geri yükleme başladı · {n} kaynak dosya · {total} diskten {discs}",
+ "whole-file hash MISMATCH; kept as .partial": "tüm dosya özeti UYUŞMUYOR; .partial olarak bırakıldı",
+ "{alg} MISMATCH ": "{alg} UYUŞMUYOR ",
+ "{alg} OK": "{alg} doğru",
+ "{alg} OK ": "{alg} doğru ",
+ "{file} · {part} (disc {disc})": "{file} · {part} (disk {disc})",
+ "{name}: no ISO 9660 volume descriptor": "{name}: ISO 9660 birim tanımlayıcısı yok",
+ "{part}: {alg} MISMATCH ({got} ≠ {want})": "{part}: {alg} UYUŞMAZLIĞI ({got} ≠ {want})",
+ "{part}: {got:,} bytes, expected {want:,}": "{part}: {got:,} bayt, beklenen {want:,}"
+}

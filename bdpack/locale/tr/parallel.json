@@ -1,0 +1,10 @@
+{
+ "7z closed the pipe early": "7z veri kanalını erken kapattı",
+ "7z exit {code}": "7z çıkış kodu {code}",
+ "could not create parts: {errors}": "parçalar oluşturulamadı: {errors}",
+ "job cancelled": "iş iptal edildi",
+ "none": "yok",
+ "read error: {error}": "okuma hatası: {error}",
+ "short read: {sent:,} / {length:,} bytes": "eksik okuma: {sent:,} / {length:,} bayt",
+ "{name} part {part} (bytes {start:,}–{end:,}): 1st read {h1} · 2nd read {h2}": "{name} parça {part} ({start:,}–{end:,}. baytlar): 1. okuma {h1} · 2. okuma {h2}"
+}

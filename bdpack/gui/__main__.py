@@ -65,7 +65,8 @@ def _guard_streams() -> None:
             try:
                 from PySide6.QtWidgets import QApplication, QMessageBox
                 if QApplication.instance() is not None:
-                    QMessageBox.critical(None, "bdpack — unexpected error",
+                    from ..i18n import _
+                    QMessageBox.critical(None, _("bdpack — unexpected error"),
                                          f"{exc_type.__name__}: {exc}")
             except Exception:  # noqa: BLE001
                 pass

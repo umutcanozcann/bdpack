@@ -1,0 +1,3 @@
+{
+ "ISO exceeds budget: {size:,} > {limit:,} bytes ({sectors:,} sectors)": "ISO bütçeyi aşıyor: {size:,} > {limit:,} bayt ({sectors:,} sektör)"
+}

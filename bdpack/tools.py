@@ -13,6 +13,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from .i18n import N_, _
+
 # Run without opening a console window (Windows)
 NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 
@@ -60,7 +62,18 @@ ABORT = __import__("threading").Event()
 
 
 class Aborted(RuntimeError):
-    """The user stopped the build."""
+    """The user stopped the job. Code recognises a cancellation by this type (or the
+    ABORT flag) — never by the message, which is translated."""
+
+
+def is_cancel(exc: BaseException) -> bool:
+    """Was this failure the user's stop? (type, the process-wide ABORT flag, and — for
+    errors re-raised as plain text by worker threads — the message in either language)."""
+    if isinstance(exc, Aborted) or ABORT.is_set():
+        return True
+    from .i18n import _
+    text = str(exc).lower()
+    return "cancel" in text or _("job cancelled").lower() in text
 
 
 def track(proc):
@@ -77,7 +90,7 @@ def abort() -> int:
 
 def check_abort() -> None:
     if ABORT.is_set():
-        raise Aborted("job cancelled")
+        raise Aborted(_("job cancelled"))
 
 
 def kill_live() -> int:
@@ -105,7 +118,7 @@ def resolve(name: str) -> str:
     found = shutil.which(name)
     if found:
         return found
-    raise ToolMissing(f"{name} not found (env: {ENV.get(name)})")
+    raise ToolMissing(_("{name} not found (env: {env})").format(name=name, env=ENV.get(name)))
 
 
 def winpath(p: str | Path) -> str:
@@ -302,7 +315,7 @@ def env_with_tools() -> dict[str, str]:
 
 def run(args: list[str], cwd: str | Path | None = None, quiet: bool = True,
         check: bool = True) -> subprocess.CompletedProcess:
-    jlog("command: " + " ".join(str(x) for x in args))
+    jlog(_("command: {cmd}").format(cmd=" ".join(str(x) for x in args)))
     proc = subprocess.run(
         args,
         cwd=str(cwd) if cwd else job_cwd(),
@@ -317,8 +330,8 @@ def run(args: list[str], cwd: str | Path | None = None, quiet: bool = True,
     dlog(f"exit {proc.returncode} · {Path(args[0]).name} · last output: "
          + " | ".join((proc.stdout or "").strip().splitlines()[-3:])[:400])
     if check and proc.returncode != 0:
-        raise RuntimeError(f"command failed ({proc.returncode}): {' '.join(args)}\n"
-                           f"{proc.stdout[-2000:]}")
+        raise RuntimeError(_("command failed ({code}): {cmd}\n{output}").format(
+            code=proc.returncode, cmd=" ".join(args), output=proc.stdout[-2000:]))
     if not quiet:
         sys.stdout.write(proc.stdout)
     return proc
@@ -402,11 +415,12 @@ class UncachedReader:
         self._h = None
         self._f = None
         self._mm = None
-        self.mode = "cached (normal read)"
+        # stored in the compression record (English); shown translated with _()
+        self.mode = N_("cached (normal read)")
         if os.name == "nt":
             try:
                 self._open_nt()
-                self.mode = "uncached (FILE_FLAG_NO_BUFFERING)"
+                self.mode = N_("uncached (FILE_FLAG_NO_BUFFERING)")
             except OSError as exc:
                 self.mode = f"cached (uncached open failed: {exc})"
                 self._close_nt()

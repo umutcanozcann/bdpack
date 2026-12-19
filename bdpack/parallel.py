@@ -17,7 +17,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .compress import METHODS
-from .tools import (ABORT, NO_WINDOW, dlog, env_with_tools, job_cwd, new_hash, resolve,
+from .i18n import _
+from .tools import (ABORT, Aborted, NO_WINDOW, dlog, env_with_tools, job_cwd, new_hash, resolve,
                     track, winpath)
 
 MIB = 1024 * 1024
@@ -57,7 +58,8 @@ def _feeder(src: Path, start: int, length: int, pipe, counter: dict,
             while sent < length:
                 data = f.read(min(block, length - sent))
                 if not data:
-                    err = f"short read: {sent:,} / {length:,} bytes"
+                    err = _("short read: {sent:,} / {length:,} bytes").format(
+                        sent=sent, length=length)
                     break
                 if h is not None:
                     h.update(data)
@@ -66,9 +68,9 @@ def _feeder(src: Path, start: int, length: int, pipe, counter: dict,
                 with lock:
                     counter[key] = counter.get(key, 0) + len(data)
     except BrokenPipeError:
-        err = "7z closed the pipe early"
+        err = _("7z closed the pipe early")
     except OSError as exc:
-        err = f"read error: {exc}"
+        err = _("read error: {error}").format(error=exc)
     finally:
         try:
             pipe.close()
@@ -108,8 +110,10 @@ class ReadMismatch(RuntimeError):
 
     def __init__(self, src: Path, chunk: "Chunk", h1: str, h2: str):
         self.src, self.chunk, self.h1, self.h2 = src, chunk, h1, h2
-        super().__init__(f"{src.name} part {chunk.index} (bytes {chunk.start:,}–"
-                         f"{chunk.end:,}): 1st read {h1} · 2nd read {h2 or 'none'}")
+        super().__init__(_("{name} part {part} (bytes {start:,}–{end:,}): 1st read {h1} · "
+                           "2nd read {h2}").format(name=src.name, part=chunk.index,
+                                                    start=chunk.start, end=chunk.end, h1=h1,
+                                                    h2=h2 or _("none")))
 
 
 def parallel_zip(source: str | Path, out_dir: str | Path, workers: int = 8,
@@ -163,7 +167,7 @@ def parallel_zip(source: str | Path, out_dir: str | Path, workers: int = 8,
             if ABORT.is_set():
                 for _c, pr, _t in running:
                     pr.kill()
-                raise RuntimeError("job cancelled")
+                raise Aborted(_("job cancelled"))
             while pending and len(running) < workers:
                 c = pending.pop(0)
                 p, t = _spawn(src, out_dir, c, method, volume_bytes, counter, lock,
@@ -223,7 +227,7 @@ def parallel_zip(source: str | Path, out_dir: str | Path, workers: int = 8,
                     and r.get("sent") == c.length)
         failed = [c for c in todo if not _ok(c)]
         errors = {c.index: report.get(c.index, {}).get("error") or
-                  f"7z exit {codes.get(c.index)}" for c in failed}
+                  _("7z exit {code}").format(code=codes.get(c.index)) for c in failed}
         if not failed:
             break
         for c in failed:
@@ -232,7 +236,7 @@ def parallel_zip(source: str | Path, out_dir: str | Path, workers: int = 8,
             with lock:
                 counter.pop(c.index, None)
         if attempt == retries:
-            raise RuntimeError(f"could not create parts: {errors}")
+            raise RuntimeError(_("could not create parts: {errors}").format(errors=errors))
         todo = failed
     if cb:
         cb(size, size)

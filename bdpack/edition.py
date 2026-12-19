@@ -15,11 +15,14 @@ import os
 import sys
 from pathlib import Path
 
+from .i18n import N_, _
+
+# subtitle / title are English msgids, translated by info(); names are never translated
 EDITIONS = {
-    "full": {"name": "bdpack", "subtitle": "FORENSIC EVIDENCE ARCHIVING",
-             "title": "bdpack — forensic evidence archiving", "pages": None},
-    "rescue": {"name": "bdpack Rescue", "subtitle": "DISC RESTORE AND READ",
-               "title": "bdpack Rescue — disc restore and read", "pages": (5, 6)},
+    "full": {"name": "bdpack", "subtitle": N_("FORENSIC EVIDENCE ARCHIVING"),
+             "title": N_("bdpack — forensic evidence archiving"), "pages": None},
+    "rescue": {"name": "bdpack Rescue", "subtitle": N_("DISC RESTORE AND READ"),
+               "title": N_("bdpack Rescue — disc restore and read"), "pages": (5, 6)},
 }
 
 
@@ -38,4 +41,7 @@ def edition() -> str:
 
 
 def info() -> dict:
-    return EDITIONS[edition()]
+    """The running edition, subtitle and title in the interface language."""
+    d = dict(EDITIONS[edition()])
+    d["subtitle"], d["title"] = _(d["subtitle"]), _(d["title"])
+    return d

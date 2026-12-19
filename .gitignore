@@ -1,6 +1,7 @@
 # Whitelist: only the project itself goes into the repository.
 /*
 !/.gitignore
+!/.gitattributes
 !/README.md
 !/LICENSE
 !/make_icon.py

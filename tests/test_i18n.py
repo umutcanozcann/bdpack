@@ -40,6 +40,11 @@ def msgids() -> dict[str, str]:
                 a = node.args[0]
                 if isinstance(a, ast.Constant) and isinstance(a.value, str):
                     found.setdefault(a.value, f"{f.relative_to(ROOT)}:{node.lineno}")
+            if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+                    and node.func.id == "pgettext" and len(node.args) >= 2
+                    and all(isinstance(x, ast.Constant) for x in node.args[:2])):
+                key = f"{node.args[0].value}|{node.args[1].value}"
+                found.setdefault(key, f"{f.relative_to(ROOT)}:{node.lineno}")
     return found
 
 
@@ -55,7 +60,7 @@ def test_every_text_has_a_turkish_translation_with_the_same_placeholders():
     missing = [f"{where}: {m!r}" for m, where in ids.items() if m not in cat]
     assert not missing, "no Turkish text for:\n" + "\n".join(missing[:40])
     bad = [f"{ids[m]}: {m!r} → {cat[m]!r}" for m in ids
-           if m in cat and fields(m) != fields(cat[m])]
+           if m in cat and fields(m.split("|", 1)[-1] if "|" in m else m) != fields(cat[m])]
     assert not bad, "placeholders differ:\n" + "\n".join(bad[:40])
 
 
@@ -63,6 +68,19 @@ def test_catalog_has_no_stale_entries():
     from bdpack.i18n import catalog
     stale = sorted(set(catalog("tr")) - set(msgids()))
     assert not stale, "translations nobody uses:\n" + "\n".join(map(repr, stale[:40]))
+
+
+def test_same_english_text_has_one_translation_across_catalogs():
+    """Catalogs are merged; a msgid translated differently in two files would make one
+    of the places wrong — such words need a context (pgettext)."""
+    seen: dict[str, tuple[str, str]] = {}
+    clash = []
+    for f in sorted((ROOT / "locale" / "tr").glob("*.json")):
+        for k, v in json.loads(f.read_text(encoding="utf-8")).items():
+            if k in seen and seen[k][1] != v:
+                clash.append(f"{k!r}: {seen[k][0]}={seen[k][1]!r} vs {f.name}={v!r}")
+            seen.setdefault(k, (f.name, v))
+    assert not clash, "\n".join(clash)
 
 
 def test_catalog_files_are_valid_json_without_duplicate_keys():

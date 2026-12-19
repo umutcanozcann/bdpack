@@ -1,0 +1,8 @@
+{
+ "cached (normal read)": "önbellekli (normal okuma)",
+ "command failed ({code}): {cmd}\n{output}": "komut başarısız oldu ({code}): {cmd}\n{output}",
+ "command: {cmd}": "komut: {cmd}",
+ "job cancelled": "iş iptal edildi",
+ "uncached (FILE_FLAG_NO_BUFFERING)": "önbelleksiz (FILE_FLAG_NO_BUFFERING)",
+ "{name} not found (env: {env})": "{name} bulunamadı (ortam değişkeni: {env})"
+}
