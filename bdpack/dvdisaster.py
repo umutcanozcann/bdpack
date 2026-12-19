@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .capacity import GF, redundancy_pct
+from .i18n import _
 from .tools import resolve, run
 
 SECTOR = 2048
@@ -40,7 +41,7 @@ def parse_header(path: str | Path, sector: int = 0) -> dict:
         f.seek(sector * SECTOR)
         b = f.read(4096)
     if len(b) < 4096 or b[0:12] != b"*dvdisaster*":
-        raise AugmentError("ECC header not found")
+        raise AugmentError(_("ECC header not found"))
     return {
         "method": b[12:16].decode("ascii", "replace"),
         "flags": int.from_bytes(b[16:20], "little"),
@@ -69,22 +70,22 @@ def augment(iso: str | Path, out: str | Path, medium_sectors: int) -> AugResult:
          "--no-progress"])
     hdr = parse_header(out, sector=payload_sectors)
     if hdr["method"] != "RS03":
-        raise AugmentError(f"unexpected codec: {hdr['method']}")
+        raise AugmentError(_("unexpected codec: {codec}").format(codec=hdr["method"]))
     if hdr["sectors"] != payload_sectors:
-        raise AugmentError(
-            f"data size in header does not match: {hdr['sectors']} != {payload_sectors}")
+        raise AugmentError(_("data size in header does not match: {found} != {expected}")
+                           .format(found=hdr["sectors"], expected=payload_sectors))
     expected_layer = medium_sectors // GF
     if hdr["sectorsPerLayer"] != expected_layer:
-        raise AugmentError(
-            f"layer size does not match: {hdr['sectorsPerLayer']} != {expected_layer}")
+        raise AugmentError(_("layer size does not match: {found} != {expected}").format(
+            found=hdr["sectorsPerLayer"], expected=expected_layer))
     expected_image = GF * expected_layer
     actual_image = out.stat().st_size // SECTOR
     if actual_image != expected_image:
-        raise AugmentError(
-            f"image size does not match: {actual_image} != {expected_image}")
+        raise AugmentError(_("image size does not match: {found} != {expected}").format(
+            found=actual_image, expected=expected_image))
     roots = hdr["eccBytes"]
     if roots < 8:
-        raise AugmentError(f"roots < 8 ({roots})")
+        raise AugmentError(_("roots < 8 ({roots})").format(roots=roots))
     return AugResult(path=out, payload_sectors=payload_sectors,
                      image_sectors=actual_image, roots=roots,
                      sectors_per_layer=hdr["sectorsPerLayer"], method=hdr["method"])

@@ -4,6 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from .capacity import payload_max, redundancy_pct, roots_at_least
+from .i18n import _
 
 SECTOR = 2048
 
@@ -38,7 +39,7 @@ def disc_budget(medium: int, target_pct: float, iso_overhead_mib: int = 32) -> B
     overhead = iso_overhead_mib * 1024 * 1024
     usable = (pm * SECTOR - overhead) // SECTOR * SECTOR
     if usable <= 0:
-        raise ValueError("medium too small")
+        raise ValueError(_("medium too small"))
     return Budget(
         medium=medium,
         target_pct=target_pct,
@@ -54,7 +55,7 @@ def min_discs(sizes: list[int], cap: int) -> int:
     n, cur = 1, 0
     for sz in sizes:
         if sz > cap:
-            raise ValueError("a single part is larger than the disc budget")
+            raise ValueError(_("a single part is larger than the disc budget"))
         if cur and cur + sz > cap:
             n, cur = n + 1, 0
         cur += sz
@@ -74,7 +75,7 @@ def balance_groups(sizes: list[int], cap: int, n: int | None = None) -> list[lis
     Part order is preserved (on restore, order = byte order).
     """
     if any(sz > cap for sz in sizes):
-        raise ValueError("a single part is larger than the disc budget")
+        raise ValueError(_("a single part is larger than the disc budget"))
     if not sizes:
         return []
     # 1) disc count: the minimum if not given; otherwise at least that many

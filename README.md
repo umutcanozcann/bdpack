@@ -27,6 +27,19 @@ Download both from [Releases](https://github.com/umutcanozcann/bdpack/releases).
 
 ![bdpack Rescue — only Restore and Read](docs/images/rescue.png)
 
+## Languages and updates
+
+- **English / Türkçe** — choose the interface language at the bottom of the sidebar
+  (the first start follows the Windows display language). In Turkish the screens, the
+  log, the production record and the read report are Turkish; everything written onto
+  a disc (restore kit, `manifest.json`) and all file names stay English, so a disc
+  reads the same in both languages.
+- **Update notice** — at start bdpack asks GitHub whether a newer release exists (one
+  request to the public releases API, nothing about the user or the job is sent) and
+  shows a Windows notification and a bar with *What's new* / *Download* / *Skip this
+  version*. Nothing is downloaded or installed by itself. Turn it off with *Check for
+  updates at start*; *Updates* checks by hand. Offline workstations are not affected.
+
 ## What it does
 
 **Packing (bdpack)**

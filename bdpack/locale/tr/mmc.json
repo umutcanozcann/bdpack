@@ -1,0 +1,12 @@
+{
+ "cannot focus/track the disc (sense {sense})": "disk odaklanamıyor/izlenemiyor (sense {sense})",
+ "could not open {path} (error {code}; administrator rights may be required)": "{path} açılamadı (hata {code}; yönetici hakları gerekebilir)",
+ "could not set write speed ({kbps} KB/s): {error}": "yazma hızı ayarlanamadı ({kbps} KB/s): {error}",
+ "could not verify reservation (track information): {error}": "ayırma doğrulanamadı (iz bilgisi): {error}",
+ "disc is spinning up": "disk dönmeye başlıyor",
+ "no disc": "disk yok",
+ "not ready": "hazır değil",
+ "not ready (sense {sense})": "hazır değil (sense {sense})",
+ "ready": "hazır",
+ "reservation too small: track {track:,} blocks, image {image:,} blocks — burn not started": "ayırma çok küçük: iz {track:,} blok, imaj {image:,} blok — yazma başlatılmadı"
+}

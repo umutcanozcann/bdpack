@@ -41,6 +41,8 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
+from .i18n import N_, _, lang
+
 GF = 255
 SECTOR = 2048
 
@@ -96,16 +98,16 @@ class Profile:
 
 
 BD = Profile(
-    key="BD", name="Blu-ray BD-R 25 GB single layer",
+    key="BD", name=N_("Blu-ray BD-R 25 GB single layer"),
     track_pitch_mm=TRACK_PITCH_MM, sector_mm=SECTOR_MM, cluster_sectors=CLUSTER_SECTORS,
     cluster_label="64 KB", r0_mm=R0_MM, full_sectors=BD25_SECTORS, source=SOURCE_WP,
     source_codes="K1, K4",
-    assumptions=("data starts at 24.0 mm (not in the white paper; patent value from a web "
-                 "search summary, not verified; 58.0 mm is only a consistency check); 81.7% "
-                 "total efficiency was interpreted as user/source bits; BD-RE white paper "
-                 "values were applied to BD-R; the BD-R spare area (ISA) was not taken into "
-                 "account; the drive's own LDC/BIS correction was ignored (≈7 mm in the "
-                 "literature, single source, not verified)"))
+    assumptions=N_("data starts at 24.0 mm (not in the white paper; patent value from a web "
+                   "search summary, not verified; 58.0 mm is only a consistency check); 81.7% "
+                   "total efficiency was interpreted as user/source bits; BD-RE white paper "
+                   "values were applied to BD-R; the BD-R spare area (ISA) was not taken into "
+                   "account; the drive's own LDC/BIS correction was ignored (≈7 mm in the "
+                   "literature, single source, not verified)"))
 
 #: DVD+R 4.7 GB (ECMA-349 4th edition, June 2008)
 SOURCE_ECMA349 = ("ECMA-349 4th Edition, June 2008 — Data Interchange on 120 mm and 80 mm "
@@ -114,25 +116,25 @@ DVD_TRACK_PITCH_MM = 0.74e-3            # §14.3, p. 43
 DVD_CHANNEL_BIT_MM = 133.3e-6           # §30.1, p. 96
 DVD_SECTOR_CHANNEL_BITS = 26 * (32 + 1456)   # §13.6, p. 39: 13 rows × 2 Sync Frames
 DVD = Profile(
-    key="DVD", name="DVD±R 4.7 GB single layer",
+    key="DVD", name=N_("DVD±R 4.7 GB single layer"),
     track_pitch_mm=DVD_TRACK_PITCH_MM,
     sector_mm=DVD_SECTOR_CHANNEL_BITS * DVD_CHANNEL_BIT_MM,   # ≈ 5.16 mm
     cluster_sectors=16, cluster_label="32 KB", r0_mm=24.0, full_sectors=2_295_104,
     source=SOURCE_ECMA349, source_codes="K6",
-    assumptions=("data starts at 24.000 mm and the lead-out starts at 58.000 mm at full "
-                 "capacity (ECMA-349 p. 67); DVD+R values (ECMA-349) were applied to DVD-R "
-                 "as well (ECMA-359 was not read); the drive's own RS-PC correction "
-                 "(RS(208,192) × RS(182,172)) was ignored"))
+    assumptions=N_("data starts at 24.000 mm and the lead-out starts at 58.000 mm at full "
+                   "capacity (ECMA-349 p. 67); DVD+R values (ECMA-349) were applied to DVD-R "
+                   "as well (ECMA-359 was not read); the drive's own RS-PC correction "
+                   "(RS(208,192) × RS(182,172)) was ignored"))
 
 PROFILES = {"BD": BD, "DVD": DVD}
 
 #: medium sectors (dvdisaster -n) → physical profile; other media get no physical model
 _MEDIUM_PROFILE = {11_826_176: "BD", 12_219_392: "BD", 2_295_104: "DVD"}
 _NO_MODEL_REASON = {
-    4_171_712: ("dual-layer DVD: Layer 1 runs from the outer radius inward (ECMA-382 "
-                "p. 11) and the layer split depends on the shifted Middle Zone, which is "
-                "optional (ECMA-382 p. 13), so the sector-to-radius mapping is not known"),
-    359_424: "CD test medium: no physical model",
+    4_171_712: N_("dual-layer DVD: Layer 1 runs from the outer radius inward (ECMA-382 "
+                  "p. 11) and the layer split depends on the shifted Middle Zone, which is "
+                  "optional (ECMA-382 p. 13), so the sector-to-radius mapping is not known"),
+    359_424: N_("CD test medium: no physical model"),
 }
 
 
@@ -144,7 +146,7 @@ def profile_for(medium_sectors: int | None) -> Profile | None:
 
 def no_model_reason(medium_sectors: int | None) -> str:
     return _NO_MODEL_REASON.get(medium_sectors or 0,
-                                "no physical model for this medium size")
+                                N_("no physical model for this medium size"))
 
 
 def medium_kwargs(medium_sectors: int | None) -> dict:
@@ -165,85 +167,85 @@ def sectors_inside(r_mm: float) -> float:
 
 #: SOURCES section of the production record (code: identical in text and JSON)
 SOURCES: list[dict] = [
-    {"code": "K1", "kind": "document",
+    {"code": "K1", "kind": N_("document"),
      "source": SOURCE_WP,
-     "copy": "White_paper_Blu-ray_Disc_Format.pdf, 33 pages, SHA-1 "
-              "447948347a426c5f0c472fe97a089fb19ea8e9c4 (copy read on 08.12.2026)",
+     "copy": N_("White_paper_Blu-ray_Disc_Format.pdf, 33 pages, SHA-1 "
+                "447948347a426c5f0c472fe97a089fb19ea8e9c4 (copy read on 08.12.2026)"),
      "used": [
-         "p. 12 Table 2.3.2.1: track pitch 0.32 µm; shortest mark (2T) 0.149 µm for "
-         "25 GB; total efficiency 81.7%; rotation CLV",
-         "p. 24 Figure 2.4.1.2: 17PP code, 2 source bits → 3 channel bits",
-         "pp. 26–27 Section 2.4.2: ECC block of 64 KB user data; LDC 248/216 "
-         "(32 parity), 496 rows, 4 picket columns, BIS 62/30",
+         N_("p. 12 Table 2.3.2.1: track pitch 0.32 µm; shortest mark (2T) 0.149 µm for "
+            "25 GB; total efficiency 81.7%; rotation CLV"),
+         N_("p. 24 Figure 2.4.1.2: 17PP code, 2 source bits → 3 channel bits"),
+         N_("pp. 26–27 Section 2.4.2: ECC block of 64 KB user data; LDC 248/216 "
+            "(32 parity), 496 rows, 4 picket columns, BIS 62/30"),
      ]},
-    {"code": "K2", "kind": "source code",
-     "source": "dvdisaster 0.79.10 patchlevel 6 source code (BlueRaywDVDisaster/src)",
+    {"code": "K2", "kind": N_("source code"),
+     "source": N_("dvdisaster 0.79.10 patchlevel 6 source code (BlueRaywDVDisaster/src)"),
      "used": [
-         "src/rs03-common.c:354–357 RS03SectorIndex: in the augmented image "
-         "sector = layer × L + index",
-         "src/rs03-common.c:578: layer size L = medium capacity / 255",
-         "src/rs03-fix.c:487: a readable sector with a CRC mismatch counts as an erasure",
-         "src/rs03-fix.c:519: if the erasure count > roots, the ECC block is not repairable",
-         "documentation/codec-specs/rs03.tex:28–31: 255 layers (data + 1 CRC + ECC); "
-         "an ECC block takes one byte from each layer",
+         N_("src/rs03-common.c:354–357 RS03SectorIndex: in the augmented image "
+            "sector = layer × L + index"),
+         N_("src/rs03-common.c:578: layer size L = medium capacity / 255"),
+         N_("src/rs03-fix.c:487: a readable sector with a CRC mismatch counts as an erasure"),
+         N_("src/rs03-fix.c:519: if the erasure count > roots, the ECC block is not repairable"),
+         N_("documentation/codec-specs/rs03.tex:28–31: 255 layers (data + 1 CRC + ECC); "
+            "an ECC block takes one byte from each layer"),
      ]},
-    {"code": "K3", "kind": "experiment",
-     "source": "bdpack limit experiment, 08.12.2026 — CD-size (359,424 sectors) "
-               "random-data image, dvdisaster 0.79.10 RS03, roots 41, L 1,409; in "
-               "every run: clean copy → dvdisaster --debug --erase → -f → SHA-1 "
-               "comparison",
+    {"code": "K3", "kind": N_("experiment"),
+     "source": N_("bdpack limit experiment, 08.12.2026 — CD-size (359,424 sectors) "
+                  "random-data image, dvdisaster 0.79.10 RS03, roots 41, L 1,409; in "
+                  "every run: clean copy → dvdisaster --debug --erase → -f → SHA-1 "
+                  "comparison"),
      "used": [
-         "41 sectors at the same position (41 separate layers) erased → repaired; "
-         "42 → not repaired",
-         "57,769 contiguous sectors (= roots × L) erased → repaired; 57,770 → not "
-         "repaired",
-         "sectors 0–7,044 (including fingerprint sectors 0 and 16) erased → repaired",
-         "2 sectors of the ECC header (299,615–299,616) erased → repaired",
-         "both together (7,047 sectors) erased → repaired (no extra option needed)",
+         N_("41 sectors at the same position (41 separate layers) erased → repaired; "
+            "42 → not repaired"),
+         N_("57,769 contiguous sectors (= roots × L) erased → repaired; 57,770 → not "
+            "repaired"),
+         N_("sectors 0–7,044 (including fingerprint sectors 0 and 16) erased → repaired"),
+         N_("2 sectors of the ECC header (299,615–299,616) erased → repaired"),
+         N_("both together (7,047 sectors) erased → repaired (no extra option needed)"),
      ]},
-    {"code": "K4", "kind": "secondary, not verified",
-     "source": "USPTO patent publications US 8,335,143 / 8,014,251 / 8,018,808 "
-               "(https://image-ppubs.uspto.gov/dirsearch-public/print/downloadPdf/8335143); "
-               "the search summary attributed the value to one of these; which one "
-               "could not be determined",
+    {"code": "K4", "kind": N_("secondary, not verified"),
+     "source": N_("USPTO patent publications US 8,335,143 / 8,014,251 / 8,018,808 "
+                  "(https://image-ppubs.uspto.gov/dirsearch-public/print/downloadPdf/8335143); "
+                  "the search summary attributed the value to one of these; which one "
+                  "could not be determined"),
      "used": [
-         "data zone 24.0–58.0 mm: taken from a web search summary; the patent PDF is "
-         "a scanned image only, so its text could not be read; value NOT VERIFIED",
-         "consistency check (not an independent verification): with the sector track "
-         "length computed from K1, 12,219,392 sectors starting at 24.0 mm end at "
-         "58.0 mm",
+         N_("data zone 24.0–58.0 mm: taken from a web search summary; the patent PDF is "
+            "a scanned image only, so its text could not be read; value NOT VERIFIED"),
+         N_("consistency check (not an independent verification): with the sector track "
+            "length computed from K1, 12,219,392 sectors starting at 24.0 mm end at "
+            "58.0 mm"),
      ]},
-    {"code": "K5", "kind": "secondary, not verified",
-     "source": "A patent publication in a web search summary (publication number "
-               "could not be determined)",
+    {"code": "K5", "kind": N_("secondary, not verified"),
+     "source": N_("A patent publication in a web search summary (publication number "
+                  "could not be determined)"),
      "used": [
-         "the Blu-ray drive's own burst correction ≈7 mm; mentioned only in the "
-         "assumptions note, used in no calculation",
+         N_("the Blu-ray drive's own burst correction ≈7 mm; mentioned only in the "
+            "assumptions note, used in no calculation"),
      ]},
-    {"code": "K6", "kind": "standard",
+    {"code": "K6", "kind": N_("standard"),
      "source": SOURCE_ECMA349,
-     "copy": "docs/sources/ECMA-349_4th_edition_june_2008.pdf, 169 pages, SHA-1 "
-             "d26a7ecd85e4dbb664da5f0e219ac385f663ac52 (copy read on 09.12.2026)",
+     "copy": N_("docs/sources/ECMA-349_4th_edition_june_2008.pdf, 169 pages, SHA-1 "
+                "d26a7ecd85e4dbb664da5f0e219ac385f663ac52 (copy read on 09.12.2026)"),
      "used": [
-         "§14.3 p. 43: track pitch 0.74 µm ± 0.03 µm",
-         "§30.1 p. 96: average Channel bit length 133.3 nm ± 1.4 nm",
-         "§13.6 p. 39: Physical Sector = 13 rows × 2 Sync Frames; Sync Frame = 32-bit "
-         "SYNC Code + 1,456 Channel bits → 38,688 Channel bits per sector (≈ 5.16 mm)",
-         "§13.3 p. 37: ECC Block = 16 sectors, RS(208,192,17) × RS(182,172,11)",
-         "p. 67 (layout table): Data Zone starts at 24.000 mm, 2,295,104 sectors max, "
-         "lead-out starts at 58.000 mm at full capacity",
+         N_("§14.3 p. 43: track pitch 0.74 µm ± 0.03 µm"),
+         N_("§30.1 p. 96: average Channel bit length 133.3 nm ± 1.4 nm"),
+         N_("§13.6 p. 39: Physical Sector = 13 rows × 2 Sync Frames; Sync Frame = 32-bit "
+            "SYNC Code + 1,456 Channel bits → 38,688 Channel bits per sector (≈ 5.16 mm)"),
+         N_("§13.3 p. 37: ECC Block = 16 sectors, RS(208,192,17) × RS(182,172,11)"),
+         N_("p. 67 (layout table): Data Zone starts at 24.000 mm, 2,295,104 sectors max, "
+            "lead-out starts at 58.000 mm at full capacity"),
      ]},
-    {"code": "K7", "kind": "standard",
+    {"code": "K7", "kind": N_("standard"),
      "source": "ECMA-382 2nd Edition, June 2010 — 120 mm (8,54 Gbytes per side) and 80 mm "
                "(2,66 Gbytes per side) DVD Recordable Disk for Dual Layer (DVD-R for DL)",
-     "copy": "docs/sources/ECMA-382_2nd_edition_june_2010.pdf, 204 pages, SHA-1 "
-             "767da892f99ea76670dec5a5906350e25c33ca6a (copy read on 09.12.2026)",
+     "copy": N_("docs/sources/ECMA-382_2nd_edition_june_2010.pdf, 204 pages, SHA-1 "
+                "767da892f99ea76670dec5a5906350e25c33ca6a (copy read on 09.12.2026)"),
      "used": [
-         "p. 11: blocks run from the inner to the outer radius on Layer 0 and from the "
-         "outer to the inner radius on Layer 1",
-         "p. 13: the shifted Middle Zone is an optional, size-dependent addition — the "
-         "layer split is not fixed; therefore no physical model is computed for "
-         "dual-layer DVD",
+         N_("p. 11: blocks run from the inner to the outer radius on Layer 0 and from the "
+            "outer to the inner radius on Layer 1"),
+         N_("p. 13: the shifted Middle Zone is an optional, size-dependent addition — the "
+            "layer split is not fixed; therefore no physical model is computed for "
+            "dual-layer DVD"),
      ]},
 ]
 
@@ -251,16 +253,16 @@ SOURCES: list[dict] = [
 def sources_lines() -> list[str]:
     """Lines of the production record SOURCES section."""
     L = []
-    for k in SOURCES:
-        L.append(f"  [{k['code']}] ({k['kind']}) {k['source']}")
+    for k in SOURCES:            # the JSON keeps the English texts; translated here
+        L.append(f"  [{k['code']}] ({_(k['kind'])}) {_(k['source'])}")
         if k.get("copy"):
-            L.append(f"       Copy: {k['copy']}")
+            L.append(_("       Copy: {copy}").format(copy=_(k["copy"])))
         for u in k["used"]:
-            L.append(f"       - {u}")
-    L.append("  Which value comes from where: RS03 rules K2, their experimental test K3; "
-             "Blu-ray: track pitch, sector track length, 64 KB drive block K1, 24.0 mm start "
-             "K4, ≈7 mm K5; DVD: track pitch, sector track length, 32 KB drive block, "
-             "24.000/58.000 mm K6; no model for dual-layer DVD K7.")
+            L.append(f"       - {_(u)}")
+    L.append(_("  Which value comes from where: RS03 rules K2, their experimental test K3; "
+               "Blu-ray: track pitch, sector track length, 64 KB drive block K1, 24.0 mm start "
+               "K4, ≈7 mm K5; DVD: track pitch, sector track length, 32 KB drive block, "
+               "24.000/58.000 mm K6; no model for dual-layer DVD K7."))
     return L
 
 
@@ -293,7 +295,7 @@ def p_recover_random(roots: int, L: int, loss: float) -> float:
 def random_loss_for(roots: int, L: int, target: float) -> float:
     """Largest random loss fraction for which the repair probability stays ≥ target."""
     lo, hi = 0.0, 1.0
-    for _ in range(60):
+    for _i in range(60):
         mid = (lo + hi) / 2
         if p_recover_random(roots, L, mid) >= target:
             lo = mid
@@ -425,7 +427,7 @@ def summary(roots: int, L: int, *, radial: bool = True, full: bool = False,
     }
     if prof is None:
         d["model"] = {"available": False,
-                      "reason": no_model or "no physical model for this medium"}
+                      "reason": _(no_model) if no_model else _("no physical model for this medium")}
         return d
     r0 = prof.r0_mm
     r_end = prof.radius_mm(n_img)
@@ -449,18 +451,20 @@ def summary(roots: int, L: int, *, radial: bool = True, full: bool = False,
     d["model"]["center_ring_1mm"] = {"sectors": int(n_ring), "per_block": hits,
                                       "repairable": ok}
     if not ok:
-        d["warnings"].append(
-            f"Damage to the innermost 1 mm ring ({int(n_ring):,} sectors) hits one ECC "
-            f"block {hits} times; roots {roots} is insufficient — NOT RECOVERABLE.")
+        d["warnings"].append(_(
+            "Damage to the innermost 1 mm ring ({sectors} sectors) hits one ECC "
+            "block {hits} times; roots {roots} is insufficient — NOT RECOVERABLE.").format(
+            sectors=fmt_num(int(n_ring)), hits=hits, roots=roots))
     if radial:
         rs = radial_scratch(roots, L, CENTER_SCRATCH_MM, r_from=r0,
                             r_to=r0 + CENTER_SCRATCH_MM, prof=prof)
         d["model"]["center_radial_1mm"] = rs
         if not rs["repairable"]:
-            d["warnings"].append(
+            d["warnings"].append(_(
                 "A 1 mm × 1 mm radial scratch in the innermost zone, if the drive cannot "
-                f"apply its own correction, hits one ECC block {rs['max_per_block']} "
-                f"times; roots {roots} is insufficient — MAY NOT BE RECOVERABLE.")
+                "apply its own correction, hits one ECC block {hits} "
+                "times; roots {roots} is insufficient — MAY NOT BE RECOVERABLE.").format(
+                hits=rs["max_per_block"], roots=roots))
     if full:
         d["model"]["radial_1mm_length_mm"] = {
             "from_center": radial_max_length(roots, L, angles=angles, prof=prof),
@@ -477,86 +481,111 @@ def curve(roots: int, L: int, steps: int = 60) -> list[tuple[float, float]]:
             for i in range(steps + 1)]
 
 
+def fmt_num(x: float, nd: int | None = None) -> str:
+    """Number with the separators of the interface language: 12,345.67 in English,
+    12.345,67 in Turkish (nd=None: integer formatting)."""
+    s = f"{x:,}" if nd is None else f"{x:,.{nd}f}"
+    if lang() == "tr":
+        s = s.replace(",", "\0").replace(".", ",").replace("\0", ".")
+    return s
+
+
 def _fmt(x: float, nd: int = 2) -> str:
-    return f"{x:,.{nd}f}"
+    return fmt_num(x, nd)
 
 
 def _int(x: float) -> str:
-    return f"{int(round(x)):,}"
+    return fmt_num(int(round(x)))
 
 
 def report_lines(d: dict) -> list[str]:
-    """Human-readable lines for the production record."""
+    """Human-readable lines for the production record (in the interface language)."""
     k, m = d["exact"], d["model"]
     gb = k["contiguous_bytes"] / 1e9
-    ok = lambda b: "REPAIRABLE" if b else "NOT REPAIRABLE"  # noqa: E731
+    ok = lambda b: _("REPAIRABLE") if b else _("NOT REPAIRABLE")  # noqa: E731
     L = [
-        "  EXACT (dvdisaster RS03 rule, with this disc's roots and layer values; the rule "
-        "was tested by experiment on 08.12.2026 on a CD-size test image — roots 41)",
-        f"    RS03 roots {k['roots']} · layer {_int(k['layer_sectors'])} sectors · "
-        f"{_int(k['ecc_blocks'])} ECC blocks (each 255 sectors, interleaved over 255 layers)",
-        f"    Repairable loss per block      : {k['roots']}/255 sectors "
-        f"({_fmt(k['block_tolerance_pct'])}%)",
-        f"    Guaranteed contiguous damage   : {_int(k['contiguous_sectors'])} sectors = "
-        f"{_fmt(gb)} GB = {_fmt(k['contiguous_pct'])}% of the image",
+        _("  EXACT (dvdisaster RS03 rule, with this disc's roots and layer values; the rule "
+          "was tested by experiment on 08.12.2026 on a CD-size test image — roots 41)"),
+        _("    RS03 roots {roots} · layer {layer} sectors · "
+          "{blocks} ECC blocks (each 255 sectors, interleaved over 255 layers)").format(
+            roots=k["roots"], layer=_int(k["layer_sectors"]), blocks=_int(k["ecc_blocks"])),
+        _("    Repairable loss per block      : {roots}/255 sectors "
+          "({pct}%)").format(roots=k["roots"], pct=_fmt(k["block_tolerance_pct"])),
+        _("    Guaranteed contiguous damage   : {sectors} sectors = "
+          "{gb} GB = {pct}% of the image").format(
+            sectors=_int(k["contiguous_sectors"]), gb=_fmt(gb), pct=_fmt(k["contiguous_pct"])),
     ]
     for n, s in k["multi_scratch"].items():
-        L.append(f"    {n} separate contiguous damages  : at most {_int(s)} sectors each "
-                 f"({_fmt(s * SECTOR / 1e9)} GB)")
+        L.append(_("    {n} separate contiguous damages  : at most {sectors} sectors each "
+                   "({gb} GB)").format(n=n, sectors=_int(s), gb=_fmt(s * SECTOR / 1e9)))
     r = k["random_pct"]
     L += [
-        f"    Randomly scattered loss        : up to {_fmt(r['0.999'])}% → repair probability "
-        f"≥ 99.9% · {_fmt(r['0.990'])}% → ≥ 99% · {_fmt(r['0.500'])}% → 50% (calculation: "
-        "sector losses are assumed independent of each other; not tested by experiment)",
-        f"    Guaranteed for every pattern   : only {k['any_pattern_guarantee_sectors']} "
-        f"sectors; at worst placement, if {k['worst_case_fatal_sectors']} sectors "
-        f"({k['worst_case_fatal_sectors'] * 2} KB) fall into the same block, that block "
-        "is not repairable.",
+        _("    Randomly scattered loss        : up to {p999}% → repair probability "
+          "≥ 99.9% · {p99}% → ≥ 99% · {p50}% → 50% (calculation: "
+          "sector losses are assumed independent of each other; not tested by experiment)"
+          ).format(p999=_fmt(r["0.999"]), p99=_fmt(r["0.990"]), p50=_fmt(r["0.500"])),
+        _("    Guaranteed for every pattern   : only {guarantee} "
+          "sectors; at worst placement, if {fatal} sectors "
+          "({kb} KB) fall into the same block, that block "
+          "is not repairable.").format(guarantee=k["any_pattern_guarantee_sectors"],
+                                       fatal=k["worst_case_fatal_sectors"],
+                                       kb=k["worst_case_fatal_sectors"] * 2),
     ]
     if not m.get("available", True):
-        L.append(f"  MODEL: not computed — {m['reason']}.")
+        L.append(_("  MODEL: not computed — {reason}.").format(reason=m["reason"]))
         for u in d["warnings"]:
-            L.append(f"  ⚠ WARNING: {u}")
+            L.append(_("  ⚠ WARNING: {text}").format(text=u))
         return L
     cl = m.get("cluster_label", "64 KB")
     L += [
-        f"  MODEL ({m.get('medium', 'Blu-ray')}; calculated from physical values in "
-        f"{m.get('source_codes', 'K1, K4')}; not a measurement)",
-        f"    Source: {m['source']}",
-        f"    Track pitch {_fmt(m['track_pitch_um'])} µm · sector track length ≈ "
-        f"{_fmt(m['sector_track_mm'])} mm · {cl} drive block ≈ "
-        f"{_fmt(m['ecc_block_track_mm'], 1)} mm · data starts at {_fmt(m['r0_mm'], 1)} mm, "
-        f"image ends at ≈ {_fmt(m['image_end_r_mm'], 1)} mm",
-        f"    Ring damage (circumferential scratch/stain along the track): repairable up "
-        f"to a width of {_int(m['ring_inner_mm'] * 1000)} µm ({_fmt(m['ring_inner_mm'])} mm) "
-        f"at the inner edge, {_int(m['ring_outer_mm'] * 1000)} µm "
-        f"({_fmt(m['ring_outer_mm'])} mm) at the outer edge",
+        _("  MODEL ({medium}; calculated from physical values in "
+          "{codes}; not a measurement)").format(medium=_(m.get("medium", "Blu-ray")),
+                                                codes=m.get("source_codes", "K1, K4")),
+        _("    Source: {source}").format(source=m["source"]),
+        _("    Track pitch {pitch} µm · sector track length ≈ "
+          "{sector} mm · {cluster} drive block ≈ "
+          "{block} mm · data starts at {r0} mm, "
+          "image ends at ≈ {end} mm").format(
+            pitch=_fmt(m["track_pitch_um"]), sector=_fmt(m["sector_track_mm"]), cluster=cl,
+            block=_fmt(m["ecc_block_track_mm"], 1), r0=_fmt(m["r0_mm"], 1),
+            end=_fmt(m["image_end_r_mm"], 1)),
+        _("    Ring damage (circumferential scratch/stain along the track): repairable up "
+          "to a width of {inner_um} µm ({inner} mm) "
+          "at the inner edge, {outer_um} µm "
+          "({outer} mm) at the outer edge").format(
+            inner_um=_int(m["ring_inner_mm"] * 1000), inner=_fmt(m["ring_inner_mm"]),
+            outer_um=_int(m["ring_outer_mm"] * 1000), outer=_fmt(m["ring_outer_mm"])),
     ]
     h = m["center_ring_1mm"]
-    L.append(f"    Innermost 1 mm ring            : {_int(h['sectors'])} sectors, hits one "
-             f"block at most {h['per_block']} times → {ok(h['repairable'])}")
+    L.append(_("    Innermost 1 mm ring            : {sectors} sectors, hits one "
+               "block at most {hits} times → {verdict}").format(
+                 sectors=_int(h["sectors"]), hits=h["per_block"], verdict=ok(h["repairable"])))
     rs = m.get("center_radial_1mm")
     if rs:
-        L.append(f"    Innermost 1×1 mm radial scratch (no drive correction): hits one block "
-                 f"at most {rs['max_per_block']} times → {ok(rs['repairable'])}")
+        L.append(_("    Innermost 1×1 mm radial scratch (no drive correction): hits one block "
+                   "at most {hits} times → {verdict}").format(
+                     hits=rs["max_per_block"], verdict=ok(rs["repairable"])))
     t = m.get("radial_1mm_length_mm")
     if t:
-        L.append(f"    1 mm wide radial scratch (no drive correction), maximum: "
-                 f"{_fmt(t['from_center'], 1)} mm outward from the centre, "
-                 f"{_fmt(t['from_edge'], 1)} mm inward from the edge "
-                 f"(data band {_fmt(t['data_band_mm'], 1)} mm)")
+        L.append(_("    1 mm wide radial scratch (no drive correction), maximum: "
+                   "{center} mm outward from the centre, "
+                   "{edge} mm inward from the edge "
+                   "(data band {band} mm)").format(
+                     center=_fmt(t["from_center"], 1), edge=_fmt(t["from_edge"], 1),
+                     band=_fmt(t["data_band_mm"], 1)))
     L += [
-        "    REPAIRABLE: after dvdisaster has read and repaired the disc image (-f). A disc "
-        "whose first sectors are unreadable may not open in Windows; in that case "
-        "RESTORE.cmd is run from the repaired image. Inner-edge experiment (CD-size test "
-        "image): sectors 0–7,044 (including 0 and 16) and the ECC header were erased, "
-        "dvdisaster -f repaired all of them.",
-        f"    Assumptions: {m.get('assumptions', BD.assumptions)}; the drive reads its "
-        f"{cl} block as a whole and a block touched by the scratch counts as entirely "
-        "unreadable (in reality the drive itself corrects narrow scratches).",
+        _("    REPAIRABLE: after dvdisaster has read and repaired the disc image (-f). A disc "
+          "whose first sectors are unreadable may not open in Windows; in that case "
+          "RESTORE.cmd is run from the repaired image. Inner-edge experiment (CD-size test "
+          "image): sectors 0–7,044 (including 0 and 16) and the ECC header were erased, "
+          "dvdisaster -f repaired all of them."),
+        _("    Assumptions: {assumptions}; the drive reads its "
+          "{cluster} block as a whole and a block touched by the scratch counts as entirely "
+          "unreadable (in reality the drive itself corrects narrow scratches).").format(
+            assumptions=_(m.get("assumptions", BD.assumptions)), cluster=cl),
     ]
     for u in d["warnings"]:
-        L.append(f"  ⚠ WARNING: {u}")
+        L.append(_("  ⚠ WARNING: {text}").format(text=u))
     return L
 
 
@@ -572,17 +601,23 @@ def chart_png(d: dict, path, title: str = "") -> bool:
     roots, L = k["roots"], k["layer_sectors"]
     pts = curve(roots, L, 120)
     fig, ax = plt.subplots(figsize=(8, 4.2), dpi=120)
-    ax.plot([x for x, _ in pts], [100 * y for _, y in pts], color="#2a6fdb", lw=2,
-            label="randomly scattered loss")
+    ax.plot([x for x, _y in pts], [100 * y for _x, y in pts], color="#2a6fdb", lw=2,
+            label=_("randomly scattered loss"))
     ax.axvline(k["contiguous_pct"], color="#d9822b", ls="--", lw=1.5,
-               label=f"single contiguous damage limit {_fmt(k['contiguous_pct'])}%")
+               label=_("single contiguous damage limit {pct}%").format(
+                   pct=_fmt(k["contiguous_pct"])))
     x99 = k["random_pct"]["0.999"]
     ax.axvline(x99, color="#2e9e5b", ls=":", lw=1.5,
-               label=f"99.9% repair limit {_fmt(x99)}%")
-    ax.set_xlabel("Unreadable sector fraction (%)")
-    ax.set_ylabel("Repair probability (%)")
+               label=_("99.9% repair limit {pct}%").format(pct=_fmt(x99)))
+    ax.set_xlabel(_("Unreadable sector fraction (%)"))
+    ax.set_ylabel(_("Repair probability (%)"))
     ax.set_ylim(-3, 103)
-    ax.set_title(title or f"Recoverability — RS03 roots {roots}")
+    if lang() == "tr":                           # decimal comma on the axes too
+        from matplotlib.ticker import FuncFormatter
+        dec = FuncFormatter(lambda v, _pos: f"{v:g}".replace(".", ","))
+        ax.xaxis.set_major_formatter(dec)
+        ax.yaxis.set_major_formatter(dec)
+    ax.set_title(title or _("Recoverability — RS03 roots {roots}").format(roots=roots))
     ax.grid(alpha=0.3)
     ax.legend(loc="lower left", fontsize=8)
     fig.tight_layout()
@@ -645,20 +680,21 @@ def disc_map(d: dict, path=None, title: str = "", dpi: int = 120):
     if t:
         ax.add_patch(Rectangle((-0.9, r0), 1.8, t["from_center"], fc="#c23b3b", ec="none"))
         ax.add_patch(Rectangle((-0.9, -r_end), 1.8, t["from_edge"], fc="#c23b3b", ec="none"))
-        ax.annotate(f"1 mm radial scratch\noutward from centre\nmax "
-                    f"{_fmt(t['from_center'], 1)} mm",
+        ax.annotate(_("1 mm radial scratch\noutward from centre\nmax "
+                      "{mm} mm").format(mm=_fmt(t["from_center"], 1)),
                     (0, r0 + t["from_center"]), (-62, 54), fontsize=8, color="#c23b3b",
                     ha="left", va="center",
                     arrowprops=dict(arrowstyle="->", color="#c23b3b", lw=0.9))
-        ax.annotate(f"1 mm radial scratch\ninward from edge\nmax {_fmt(t['from_edge'], 1)} mm",
+        ax.annotate(_("1 mm radial scratch\ninward from edge\nmax {mm} mm").format(
+                        mm=_fmt(t["from_edge"], 1)),
                     (0, -r_end + t["from_edge"]), (-62, -54), fontsize=8, color="#c23b3b",
                     ha="left", va="center",
                     arrowprops=dict(arrowstyle="->", color="#c23b3b", lw=0.9))
-    marks = [(r0, f"data start {_fmt(r0, 1)} mm", 25)]
+    marks = [(r0, _("data start {mm} mm").format(mm=_fmt(r0, 1)), 25)]
     if r_dat:
-        marks.append((r_dat, f"ZIP data ends {_fmt(r_dat, 1)} mm", 10))
-    marks += [(r_end, f"image (ECC) ends {_fmt(r_end, 1)} mm", -5),
-              (60, "disc edge 60 mm (schematic)", -20)]
+        marks.append((r_dat, _("ZIP data ends {mm} mm").format(mm=_fmt(r_dat, 1)), 10))
+    marks += [(r_end, _("image (ECC) ends {mm} mm").format(mm=_fmt(r_end, 1)), -5),
+              (60, _("disc edge 60 mm (schematic)"), -20)]
     for i, (r, txt, deg) in enumerate(marks):
         a = math.radians(deg)
         ax.annotate(txt, (r * math.cos(a), r * math.sin(a)), (64, 36 - 14 * i),
@@ -668,17 +704,19 @@ def disc_map(d: dict, path=None, title: str = "", dpi: int = 120):
     tx = fig.add_axes([0.62, 0.04, 0.37, 0.86])
     tx.axis("off")
     lines = [
-        ("#2f6fdb", "ZIP data (ISO)" if r_dat else "data + ECC"),
+        ("#2f6fdb", _("ZIP data (ISO)") if r_dat else _("data + ECC")),
         ("#1f8f5f", "RS03 ECC"),
-        ("#dfe4ec", "empty (not written)"),
-        ("#ff9f1c", f"ring damage repairable: inner {_fmt(m['ring_inner_mm'])} mm, "
-                    f"outer {_fmt(m['ring_outer_mm'])} mm"),
+        ("#dfe4ec", _("empty (not written)")),
+        ("#ff9f1c", _("ring damage repairable: inner {inner} mm, "
+                      "outer {outer} mm").format(inner=_fmt(m["ring_inner_mm"]),
+                                                 outer=_fmt(m["ring_outer_mm"]))),
         ("#18202e" if h["repairable"] else "#c23b3b",
-         f"innermost 1 mm ring: {h['per_block']} per block → "
-         f"{'REPAIRABLE' if h['repairable'] else 'NOT REPAIRABLE'}"),
+         _("innermost 1 mm ring: {hits} per block → {verdict}").format(
+             hits=h["per_block"],
+             verdict=_("REPAIRABLE") if h["repairable"] else _("NOT REPAIRABLE"))),
     ]
     if t:
-        lines.append(("#c23b3b", "1 mm wide radial scratch: longest repairable length"))
+        lines.append(("#c23b3b", _("1 mm wide radial scratch: longest repairable length")))
     y = 0.97
     for col, txt in lines:
         tx.add_patch(Rectangle((0.0, y - 0.025), 0.05, 0.035, fc=col, ec="#8a93a6", lw=0.5,
@@ -686,20 +724,20 @@ def disc_map(d: dict, path=None, title: str = "", dpi: int = 120):
         tx.text(0.08, y - 0.008, txt, fontsize=8.5, va="center", transform=tx.transAxes)
         y -= 0.06
     r = k["random_pct"]
-    note = [
-        f"To scale ({m.get('medium', 'Blu-ray')}): radii from {m.get('source_codes', 'K1')}",
-        f"values (track {_fmt(m['track_pitch_um'])} µm, sector ≈{_fmt(m['sector_track_mm'])} "
-        "mm). Disc outline and",
-        "hole are schematic. The radial scratch model ignores the",
-        "drive's own correction (worst case). Not a measurement.",
-    ]
+    note = textwrap.wrap(_(
+        "To scale ({medium}): radii from {codes} values (track {pitch} µm, sector "
+        "≈{sector} mm). Disc outline and hole are schematic. The radial scratch model "
+        "ignores the drive's own correction (worst case). Not a measurement.").format(
+        medium=_(m.get("medium", "Blu-ray")), codes=m.get("source_codes", "K1"),
+        pitch=_fmt(m["track_pitch_um"]), sector=_fmt(m["sector_track_mm"])), 58)
     facts = [
-        f"RS03 roots {k['roots']} · {k['roots']}/255 per block "
-        f"({_fmt(k['block_tolerance_pct'])}%)",
-        f"Single contiguous damage: {_fmt(k['contiguous_bytes'] / 1e9)} GB "
-        f"({_fmt(k['contiguous_pct'])}%)",
-        f"Scattered loss: {_fmt(r['0.999'])}% → repair ≥ 99.9%",
-        f"Worst placement: {k['worst_case_fatal_sectors']} sectors corrupt one block",
+        _("RS03 roots {roots} · {roots}/255 per block "
+          "({pct}%)").format(roots=k["roots"], pct=_fmt(k["block_tolerance_pct"])),
+        _("Single contiguous damage: {gb} GB "
+          "({pct}%)").format(gb=_fmt(k["contiguous_bytes"] / 1e9), pct=_fmt(k["contiguous_pct"])),
+        _("Scattered loss: {pct}% → repair ≥ 99.9%").format(pct=_fmt(r["0.999"])),
+        _("Worst placement: {n} sectors corrupt one block").format(
+            n=k["worst_case_fatal_sectors"]),
         "",
     ] + note
     y -= 0.03
@@ -713,7 +751,7 @@ def disc_map(d: dict, path=None, title: str = "", dpi: int = 120):
                     transform=tx.transAxes)
             y -= 0.04
         y -= 0.01
-    fig.suptitle(title or f"Disc durability map — RS03 roots {k['roots']}",
+    fig.suptitle(title or _("Disc durability map — RS03 roots {roots}").format(roots=k["roots"]),
                  fontsize=12, x=0.02, ha="left")
     if path is not None:
         fig.savefig(path)

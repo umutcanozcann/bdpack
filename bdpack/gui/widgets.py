@@ -8,24 +8,26 @@ from PySide6.QtWidgets import (
     QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
+from ..i18n import N_, _, num, percent
+
 MONO = "font-family: Consolas, 'Cascadia Mono', monospace; font-size: 11px;"
 
 
 def fmt_bytes(n: float) -> str:
     for unit, k in (("TB", 1e12), ("GB", 1e9), ("MB", 1e6), ("KB", 1e3)):
         if abs(n) >= k:
-            return f"{n / k:.2f} {unit}"
+            return f"{num(n / k, '.2f')} {unit}"
     return f"{int(n)} B"
 
 
 def fmt_duration(sec: float) -> str:
     sec = max(0, int(round(sec)))
     if sec < 60:
-        return f"{sec} s"
+        return _("{sec} s").format(sec=sec)
     if sec < 3600:
-        return f"{sec // 60} min"
+        return _("{m} min").format(m=sec // 60)
     h, m = divmod(sec // 60, 60)
-    return f"{h} h {m:02d} min"
+    return _("{h} h {m:02d} min").format(h=h, m=m)
 
 
 def fmt_clock(sec: float) -> str:
@@ -174,7 +176,7 @@ class DiscBar(QWidget):
         h.setContentsMargins(0, 0, 0, 0)
         h.setSpacing(4)
         self.bars: list[QProgressBar] = []
-        for _ in range(max(count, 1)):
+        for _i in range(max(count, 1)):
             b = QProgressBar()
             b.setRange(0, 1000)
             b.setValue(0)
@@ -207,7 +209,7 @@ class ProgressPanel(QWidget):
         import time as _t
         from PySide6.QtWidgets import QPushButton
         self._time = _t
-        self.keys = [k for k, _ in steps]
+        self.keys = [k for k, _n in steps]
         self.names = dict(steps)
         v = QVBoxLayout(self)
         v.setContentsMargins(24, 18, 24, 24)
@@ -218,8 +220,8 @@ class ProgressPanel(QWidget):
 
         top = QHBoxLayout()
         top.setSpacing(14)
-        c1, l1 = card("Progress")
-        self.lbl_stage = QLabel("ready")
+        c1, l1 = card(_("Progress"))
+        self.lbl_stage = QLabel(_("ready"))
         self.lbl_stage.setObjectName("stageName")
         l1.addWidget(self.lbl_stage)
         self.big = QProgressBar()
@@ -227,7 +229,7 @@ class ProgressPanel(QWidget):
         self.big.setRange(0, 1000)
         self.big.setTextVisible(False)
         l1.addWidget(self.big)
-        self.lbl_file = QLabel("file: —")
+        self.lbl_file = QLabel(_("file: —"))
         l1.addWidget(self.lbl_file)
         self.lbl_bytes = mono("—")
         l1.addWidget(self.lbl_bytes)
@@ -236,9 +238,9 @@ class ProgressPanel(QWidget):
         self.lbl_io.setVisible(False)
         l1.addWidget(self.lbl_io)
         r = QHBoxLayout()
-        self.lbl_pct = QLabel("0.0%")
+        self.lbl_pct = QLabel(percent(0))
         self.lbl_pct.setObjectName("bigPct")
-        self.lbl_eta = QLabel("stage remaining: —")
+        self.lbl_eta = QLabel(_("stage remaining: —"))
         self.lbl_eta.setObjectName("bigEta")
         r.addWidget(self.lbl_pct)
         r.addStretch(1)
@@ -248,28 +250,28 @@ class ProgressPanel(QWidget):
         self._disc_lay = l1
         self._has_discs = disc_bar
         if disc_bar:
-            self.lbl_disc = QLabel("disc —")
+            self.lbl_disc = QLabel(_("disc —"))
             self.lbl_disc.setObjectName("rowLabel")
             l1.addWidget(self.lbl_disc)
             self.discbar = DiscBar(1)
             l1.addWidget(self.discbar)
 
-        c2, l2 = card("Session")
-        st, self.v_elapsed = stat("Elapsed", "00:00:00")
+        c2, l2 = card(_("Session"))
+        st, self.v_elapsed = stat(_("Elapsed"), "00:00:00")
         l2.addWidget(st)
-        st, self.v_speed = stat("Current speed", "—")
+        st, self.v_speed = stat(_("Current speed"), "—")
         l2.addWidget(st)
-        st, self.v_state = stat("Status", "waiting")
+        st, self.v_state = stat(_("Status"), _("waiting"))
         l2.addWidget(st)
-        self.btn_start = QPushButton("Start")
+        self.btn_start = QPushButton(_("Start"))
         self.btn_start.setObjectName("primary")
         l2.addWidget(self.btn_start)
         hb = QHBoxLayout()
-        self.btn_stop = QPushButton("Stop")
+        self.btn_stop = QPushButton(_("Stop"))
         self.btn_stop.setObjectName("danger")
         self.btn_stop.setEnabled(False)
         hb.addWidget(self.btn_stop)
-        self.btn_open = QPushButton("Open output folder")
+        self.btn_open = QPushButton(_("Open output folder"))
         hb.addWidget(self.btn_open)
         l2.addLayout(hb)
         top.addWidget(c1, 3)
@@ -278,24 +280,24 @@ class ProgressPanel(QWidget):
 
         self.wgrid = None
         if workers:
-            cw, lw = card("Parallel workers")
+            cw, lw = card(_("Parallel workers"))
             self.lbl_workers = QLabel("—")
             self.lbl_workers.setObjectName("statValue")
             lw.addWidget(self.lbl_workers)
             self.wgrid = WorkerGrid()
             lw.addWidget(self.wgrid)
             self._wcard = cw
-        c3, l3 = card("Stages")
+        c3, l3 = card(_("Stages"))
         self.steps: dict[str, StepRow] = {}
         for key, label in steps:
-            sr = StepRow(label, "waiting")
+            sr = StepRow(label, _("waiting"))
             self.steps[key] = sr
             l3.addWidget(sr)
         v.addWidget(c3)
         if self.wgrid is not None:
             v.addWidget(self._wcard)
 
-        c4, l4 = card("Log")
+        c4, l4 = card(_("Log"))
         self.log = QLabel("")
         self.log.setObjectName("logView")
         self.log.setWordWrap(True)
@@ -321,31 +323,32 @@ class ProgressPanel(QWidget):
         self.v_elapsed.setText(fmt_clock(now - self.t0))
         idle = now - (self._last_event or self.t0)
         if idle >= 5:
-            self.lbl_eta.setText(f"waiting for data ({int(idle)} s) — disk may be slow/busy")
+            self.lbl_eta.setText(_("waiting for data ({s} s) — disk may be slow/busy").format(
+                s=int(idle)))
 
     def reset(self, discs: int = 1) -> None:
         self.t0 = None
         self._mark = None
         self._last_overall = 0.0
         self.big.setValue(0)
-        self.lbl_pct.setText("0.0%")
-        self.lbl_stage.setText("ready")
-        self.lbl_file.setText("file: —")
+        self.lbl_pct.setText(percent(0))
+        self.lbl_stage.setText(_("ready"))
+        self.lbl_file.setText(_("file: —"))
         self.lbl_bytes.setText("—")
-        self.lbl_eta.setText("stage remaining: —")
+        self.lbl_eta.setText(_("stage remaining: —"))
         self.v_elapsed.setText("00:00:00")
         self.v_speed.setText("—")
-        self.v_state.setText("waiting")
+        self.v_state.setText(_("waiting"))
         self.lbl_io.setText("")
         self.lbl_io.setVisible(False)
         for sr in self.steps.values():
-            sr.set_state("idle", 0.0, "waiting")
+            sr.set_state("idle", 0.0, _("waiting"))
         if self._has_discs:
             self._disc_lay.removeWidget(self.discbar)
             self.discbar.deleteLater()
             self.discbar = DiscBar(max(1, discs))
             self._disc_lay.addWidget(self.discbar)
-            self.lbl_disc.setText(f"disc 0 / {discs}")
+            self.lbl_disc.setText(_("disc {i} / {n}").format(i=0, n=discs))
         self._lines = []
         self.log.setText("")
         if getattr(self, "wgrid", None) is not None:
@@ -358,15 +361,15 @@ class ProgressPanel(QWidget):
         self._tick.start()
         self.btn_start.setEnabled(False)
         self.btn_stop.setEnabled(True)
-        self.btn_stop.setText("Stop")
-        self.v_state.setText("running")
+        self.btn_stop.setText(_("Stop"))
+        self.v_state.setText(_("running"))
 
     def finished(self, state: str) -> None:
         self._tick.stop()
         self.btn_start.setEnabled(True)
         self.btn_stop.setEnabled(False)
-        self.btn_stop.setText("Stop")
-        self.v_state.setText(state)
+        self.btn_stop.setText(_("Stop"))
+        self.v_state.setText(_(state))
 
     def add_log(self, line: str) -> None:
         self._lines.append(line)
@@ -385,24 +388,24 @@ class ProgressPanel(QWidget):
         overall = max(overall, self._last_overall)          # the bar never goes backwards
         self._last_overall = overall
         self.big.setValue(int(overall * 1000))
-        self.lbl_pct.setText(f"{overall * 100:.1f}%")
-        self.lbl_stage.setText(self.names[p.stage] + (f" · disc {p.disc}/{disc_total}"
-                                                      if self._has_discs else ""))
+        self.lbl_pct.setText(percent(overall * 100))
+        self.lbl_stage.setText(_(self.names[p.stage]) + (
+            _(" · disc {i}/{n}").format(i=p.disc, n=disc_total) if self._has_discs else ""))
         for i, k in enumerate(self.keys):
             if i < idx:
-                self.steps[k].set_state("ok", 1.0, "done")
+                self.steps[k].set_state("ok", 1.0, _("done"))
             elif i == idx:
                 self.steps[k].set_state(
                     "run", frac if p.fraction is not None else None,
-                    "running…" if p.fraction is None
-                    else f"{frac * 100:.1f}%")
+                    _("running…") if p.fraction is None
+                    else percent(frac * 100))
             else:
-                self.steps[k].set_state("idle", 0.0, "waiting")
+                self.steps[k].set_state("idle", 0.0, _("waiting"))
         if self._has_discs:
             self.discbar.set_progress(p.disc - 1, within)
-            self.lbl_disc.setText(f"disc {p.disc} / {disc_total}")
+            self.lbl_disc.setText(_("disc {i} / {n}").format(i=p.disc, n=disc_total))
         if getattr(p, "file", ""):
-            self.lbl_file.setText(f"file: {p.file}")
+            self.lbl_file.setText(_("file: {name}").format(name=p.file))
         bt = getattr(p, "bytes_total", 0)
         bd = min(getattr(p, "bytes_done", 0), bt) if bt else 0
         sp = getattr(p, "speed_bps", 0.0)
@@ -418,9 +421,10 @@ class ProgressPanel(QWidget):
         if sp > 1e5:
             self.v_speed.setText(f"{fmt_bytes(sp)}/s")
             if bt:
-                self.lbl_eta.setText(f"stage remaining {fmt_duration((bt - bd) / sp)}")
+                self.lbl_eta.setText(_("stage remaining {time}").format(
+                    time=fmt_duration((bt - bd) / sp)))
         else:
-            self.lbl_eta.setText("stage remaining: measuring")
+            self.lbl_eta.setText(_("stage remaining: measuring"))
         if self.t0:
             self.v_elapsed.setText(fmt_clock(now - self.t0))
         ob = getattr(p, "out_bytes", 0)
@@ -429,18 +433,21 @@ class ProgressPanel(QWidget):
             # written all their data to disk, the current ratio may look slightly optimistic.
             r_ = ob / bd
             self.lbl_io.setVisible(True)
-            self.lbl_io.setText(
-                f"read {fmt_bytes(bd)}  →  compressed {fmt_bytes(ob)}  ·  "
-                f"current ratio {r_:.3f}  ·  {(1 - r_) * 100:.1f}% smaller  ·  "
-                f"{fmt_bytes(max(0, bd - ob))} saved")
+            self.lbl_io.setText(_(
+                "read {read}  →  compressed {out}  ·  current ratio {ratio:.3f}  ·  "
+                "{smaller:.1f}% smaller  ·  {saved} saved").format(
+                read=fmt_bytes(bd), out=fmt_bytes(ob), ratio=r_, smaller=(1 - r_) * 100,
+                saved=fmt_bytes(max(0, bd - ob))))
         ws = getattr(p, "workers", None)
         if self.wgrid is not None and ws is not None:
             self.wgrid.set_workers(ws)
             tot = sum(w["speed"] for w in ws)
             avg = tot / len(ws) if ws else 0.0
-            self.lbl_workers.setText(
-                f"{len(ws)} workers running  ·  {p.chunks_done} / {p.chunks_total} parts done  ·  "
-                f"total {tot / 1e6:.1f} MB/s  ·  avg {avg / 1e6:.2f} MB/s per worker")
+            self.lbl_workers.setText(_(
+                "{n} workers running  ·  {done} / {total} parts done  ·  "
+                "total {mbps:.1f} MB/s  ·  avg {avg:.2f} MB/s per worker").format(
+                n=len(ws), done=p.chunks_done, total=p.chunks_total, mbps=tot / 1e6,
+                avg=avg / 1e6))
 
 
 class DiscPlanChart(QWidget):
@@ -479,7 +486,7 @@ class DiscPlanChart(QWidget):
         if not self.disks:
             p.setPen(QColor("#6a7385"))
             p.drawText(self.rect(), Qt.AlignCenter,
-                       "The disc plan appears here once compression finishes.")
+                       _("The disc plan appears here once compression finishes."))
             return
         left, right = 92, 16
         bar_w = max(50, w - left - right)
@@ -492,7 +499,7 @@ class DiscPlanChart(QWidget):
             p.setFont(f)
             p.setPen(QColor("#18202e"))
             p.drawText(QRectF(0, y, left - 8, 26), Qt.AlignVCenter | Qt.AlignLeft,
-                       f"Disc {i}")
+                       _("Disc {i}").format(i=i))
             # bar
             x = left
             parts = [(data, self.DATA), (self.pay, self.PAY), (ecc, self.ECC)]
@@ -513,9 +520,10 @@ class DiscPlanChart(QWidget):
             f.setBold(False)
             p.setFont(f)
             p.setPen(QColor("#39445a"))
-            txt = (f"{fmt_bytes(data)} data  ·  ≈{fmt_bytes(ecc)} ECC  ·  "
-                   f"roots {d['roots']} (repairs {d['roots']} unreadable sectors per block)  ·  "
-                   f"redundancy {d['redundancy_pct']:.0f}%")
+            txt = _("{data} data  ·  ≈{ecc} ECC  ·  roots {roots} (repairs {roots} unreadable "
+                    "sectors per block)  ·  redundancy {red:.0f}%").format(
+                data=fmt_bytes(data), ecc=fmt_bytes(ecc), roots=d["roots"],
+                red=d["redundancy_pct"])
             p.drawText(QRectF(left, y + 27, bar_w, 20), Qt.AlignVCenter | Qt.AlignLeft, txt)
             y += 58
         p.end()
@@ -582,7 +590,7 @@ class Legend(QWidget):
             box.setFixedSize(12, 12)
             box.setStyleSheet(f"background:{color}; border-radius:3px;")
             h.addWidget(box)
-            lab = QLabel(text)
+            lab = QLabel(_(text))         # translated here: callers pass N_() tables too
             lab.setObjectName("hint")
             h.addWidget(lab)
         h.addStretch(1)
@@ -631,7 +639,7 @@ class RecoveryBar(QWidget):
         if self.roots is None or self.worst is None:
             p.setPen(QColor("#6a7385"))
             p.drawText(QRectF(0, 0, w, 20), Qt.AlignLeft | Qt.AlignVCenter,
-                       "Repair margin (RS03): waiting for data")
+                       _("Repair margin (RS03): waiting for data"))
             p.end()
             return
         margin = (self.roots - self.worst) / self.roots
@@ -645,20 +653,24 @@ class RecoveryBar(QWidget):
             p.drawRoundedRect(bar, 6, 6)
         p.setPen(QColor(col))
         if margin >= 0:
-            txt = (f"Repair margin {margin * 100:.0f}% — worst ECC block {self.worst}/{self.roots}"
-                   f" lost · {self.roots - self.worst} more sectors per block can be lost")
+            txt = _("Repair margin {pct:.0f}% — worst ECC block {worst}/{roots} lost · "
+                    "{more} more sectors per block can be lost").format(
+                pct=margin * 100, worst=self.worst, roots=self.roots,
+                more=self.roots - self.worst)
         else:
-            txt = (f"NOT repairable yet — worst ECC block {self.worst}/{self.roots}: "
-                   f"{self.worst - self.roots} over the limit; those blocks are re-read later")
+            txt = _("NOT repairable yet — worst ECC block {worst}/{roots}: {over} over the "
+                    "limit; those blocks are re-read later").format(
+                worst=self.worst, roots=self.roots, over=self.worst - self.roots)
         # narrow window: a shorter wording, then elided — the full text stays as tooltip
         from PySide6.QtGui import QFontMetrics
         fm = QFontMetrics(f)
         self.setToolTip(txt)
         if fm.horizontalAdvance(txt) > w:
-            txt = (f"Repair margin {margin * 100:.0f}% · worst ECC block {self.worst}/{self.roots}"
+            txt = (_("Repair margin {pct:.0f}% · worst ECC block {worst}/{roots}").format(
+                       pct=margin * 100, worst=self.worst, roots=self.roots)
                    if margin >= 0 else
-                   f"NOT repairable yet · worst ECC block {self.worst}/{self.roots} "
-                   f"(+{self.worst - self.roots})")
+                   _("NOT repairable yet · worst ECC block {worst}/{roots} (+{over})").format(
+                       worst=self.worst, roots=self.roots, over=self.worst - self.roots))
             txt = fm.elidedText(txt, Qt.ElideRight, int(w))
         p.drawText(QRectF(0, 0, w, 20), Qt.AlignLeft | Qt.AlignVCenter, txt)
         # history sparkline under the bar
@@ -688,9 +700,9 @@ class SectorMap(QWidget):
     # priority per state (discread: UNREAD, GOOD, CRC, MISSING, REPAIRED, SKIPPED)
     PRIO = (2, 0, 3, 4, 1, 2)
     COLORS = ("#3bb273", "#2f6fdb", "#e2e6ee", "#f2b705", "#d64541")   # by priority
-    LEGEND = [("#3bb273", "Good sectors"), ("#f2b705", "Sectors with CRC errors"),
-              ("#d64541", "Missing sectors"), ("#2f6fdb", "Repaired by dvdisaster"),
-              ("#e2e6ee", "Not read yet")]
+    LEGEND = [("#3bb273", N_("Good sectors")), ("#f2b705", N_("Sectors with CRC errors")),
+              ("#d64541", N_("Missing sectors")), ("#2f6fdb", N_("Repaired by dvdisaster")),
+              ("#e2e6ee", N_("Not read yet"))]           # translated by Legend
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -812,11 +824,11 @@ class RecoveryChart(QWidget):
         if not self.curves:
             p.setPen(QColor("#6a7385"))
             p.drawText(self.rect(), Qt.AlignCenter,
-                       "The recoverability chart appears here once compression finishes.")
+                       _("The recoverability chart appears here once compression finishes."))
             return
         L, R, T, B = 52, 16, 10, 40
         w, h = self.width() - L - R, self.height() - T - B
-        xmax = max(pts[-1][0] for _, pts, _ in self.curves) or 1.0
+        xmax = max(pts[-1][0] for _l, pts, _m in self.curves) or 1.0
         X = lambda v: L + w * v / xmax  # noqa: E731
         Y = lambda v: T + h * (1 - v)   # noqa: E731
         f = QFont(self.font())
@@ -828,7 +840,7 @@ class RecoveryChart(QWidget):
             p.drawLine(QPointF(L, y), QPointF(L + w, y))
             p.setPen(QColor("#6a7385"))
             p.drawText(QRectF(0, y - 8, L - 6, 16), Qt.AlignRight | Qt.AlignVCenter,
-                       f"{i * 25}%")
+                       percent(i * 25, 0))
             p.setPen(QPen(QColor("#e3e8f0"), 1))
         step = 5 if xmax > 20 else (2 if xmax > 8 else 1)
         v = 0
@@ -837,11 +849,12 @@ class RecoveryChart(QWidget):
             p.setPen(QPen(QColor("#e3e8f0"), 1))
             p.drawLine(QPointF(x, T), QPointF(x, T + h))
             p.setPen(QColor("#6a7385"))
-            p.drawText(QRectF(x - 20, T + h + 2, 40, 14), Qt.AlignCenter, f"{v}%")
+            p.drawText(QRectF(x - 20, T + h + 2, 40, 14), Qt.AlignCenter, percent(v, 0))
             v += step
         p.drawText(QRectF(L, T + h + 18, w, 16), Qt.AlignCenter,
-                   "unreadable sector ratio (randomly scattered)  →  vertical: repair probability  ·  "
-                   "dashed line: single contiguous damage limit of the selected plan")
+                   _("unreadable sector ratio (randomly scattered)  →  vertical: repair "
+                     "probability  ·  dashed line: single contiguous damage limit of the "
+                     "selected plan"))
         order = [i for i in range(len(self.curves)) if i != self.sel] + [self.sel]
         for i in order:
             if i >= len(self.curves):
@@ -859,7 +872,7 @@ class RecoveryChart(QWidget):
                 p.drawLine(QPointF(X(lim), T), QPointF(X(lim), T + h))
         # legend
         y = T + 4
-        for i, (label, _, _) in enumerate(self.curves):
+        for i, (label, _p, _m) in enumerate(self.curves):
             col = QColor(self.COLORS[i % len(self.COLORS)])
             p.setPen(Qt.NoPen)
             p.setBrush(col)
@@ -899,7 +912,7 @@ class WorkerGrid(QWidget):
         p.setRenderHint(QPainter.Antialiasing)
         if not self.items:
             p.setPen(QColor("#6a7385"))
-            p.drawText(self.rect(), Qt.AlignVCenter | Qt.AlignLeft, "no workers running")
+            p.drawText(self.rect(), Qt.AlignVCenter | Qt.AlignLeft, _("no workers running"))
             return
         f = QFont(self.font())
         f.setPointSizeF(max(7.5, f.pointSizeF() - 0.5))
@@ -912,7 +925,7 @@ class WorkerGrid(QWidget):
             frac = w["processed"] / max(1, w["length"])
             p.setPen(QColor("#18202e"))
             p.drawText(QRectF(x, y, 70, 20), Qt.AlignVCenter | Qt.AlignLeft,
-                       f"part {w['part']}")
+                       _("part {n}").format(n=w["part"]))
             bx, bw = x + 72, max(40, col_w - 72 - 210)
             p.setPen(Qt.NoPen)
             p.setBrush(QColor("#e8ecf3"))
@@ -920,8 +933,8 @@ class WorkerGrid(QWidget):
             p.setBrush(QColor("#2f6fdb"))
             p.drawRoundedRect(QRectF(bx, y + 6, max(2.0, bw * min(1.0, frac)), 8), 4, 4)
             p.setPen(QColor("#39445a"))
-            ratio = (f"  ·  ratio {w['output'] / w['processed']:.2f}"
+            ratio = (_("  ·  ratio {r:.2f}").format(r=w["output"] / w["processed"])
                      if w.get("output") and w.get("processed") else "")
             p.drawText(QRectF(bx + bw + 8, y, 200, 20), Qt.AlignVCenter | Qt.AlignLeft,
-                       f"{frac * 100:4.1f}%  ·  {w['speed'] / 1e6:5.2f} MB/s" + ratio)
+                       f"{percent(frac * 100):>6}  ·  {num(w['speed'] / 1e6, '5.2f')} MB/s" + ratio)
         p.end()

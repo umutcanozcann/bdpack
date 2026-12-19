@@ -26,6 +26,8 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+from .i18n import _
+
 GENERIC_READ = 0x80000000
 GENERIC_WRITE = 0x40000000
 FILE_SHARE_READ = 0x00000001
@@ -118,7 +120,8 @@ class Drive:
                                   OPEN_EXISTING, 0, None)
         if not self.h or self.h == INVALID_HANDLE_VALUE:
             err = ctypes.get_last_error()
-            raise MmcError(f"could not open {path} (error {err}; administrator rights may be required)")
+            raise MmcError(_("could not open {path} (error {code}; administrator rights may be "
+                             "required)").format(path=path, code=err))
 
     def close(self) -> None:
         if self.h and self.h != INVALID_HANDLE_VALUE:
@@ -199,7 +202,10 @@ class Drive:
         return struct.unpack("<I", out.raw[8:12])[0] or None
 
     def test_unit_ready(self) -> tuple[bool, str]:
-        """TEST UNIT READY: (ready, reason). Sense 02/3A = no disc, 02/04 = becoming ready."""
+        """TEST UNIT READY: (ready, reason). Sense 02/3A = no disc, 02/04 = becoming ready.
+
+        The reason is a fixed English value that code compares ("no disc", "focus" …);
+        show it with reason_text()."""
         try:
             self.send(bytes(6), 0, timeout=10)
             return True, "ready"
@@ -432,12 +438,13 @@ class Drive:
         try:
             ti = self.track_information(1)
         except MmcError as exc:
-            raise MmcError(f"could not verify reservation (track information): {exc}")
+            raise MmcError(_("could not verify reservation (track information): {error}").format(
+                error=exc))
         size = max(ti.get("track_size", 0), ti.get("free_blocks", 0))
         if size < blocks:
-            raise MmcError(
-                f"reservation too small: track {size:,} blocks, image {blocks:,} blocks — "
-                "burn not started")
+            raise MmcError(_(
+                "reservation too small: track {track:,} blocks, image {image:,} blocks — "
+                "burn not started").format(track=size, image=blocks))
         return ti
 
     def write_image(self, path: str | Path, kb_per_sec: int | None = 18000,
@@ -449,7 +456,8 @@ class Drive:
             try:
                 self.set_cd_speed(kb_per_sec)
             except MmcError as exc:
-                raise MmcError(f"could not set write speed ({kb_per_sec} KB/s): {exc}")
+                raise MmcError(_("could not set write speed ({kbps} KB/s): {error}").format(
+                    kbps=kb_per_sec, error=exc))
         self.reserve_and_verify(total)
         written = 0
         t0 = time.time()
@@ -467,3 +475,18 @@ class Drive:
         self.sync_cache()
         self.close_session()
         return written
+
+
+def reason_text(why: str) -> str:
+    """A test_unit_ready() reason in the interface language (the value itself stays
+    English because code compares it)."""
+    import re
+    m = re.fullmatch(r"cannot focus/track the disc \(sense ([0-9a-f/]+)\)", why or "")
+    if m:
+        return _("cannot focus/track the disc (sense {sense})").format(sense=m.group(1))
+    m = re.fullmatch(r"not ready \(sense ([0-9a-f/]+)\)", why or "")
+    if m:
+        return _("not ready (sense {sense})").format(sense=m.group(1))
+    fixed = {"ready": _("ready"), "no disc": _("no disc"),
+             "disc is spinning up": _("disc is spinning up"), "not ready": _("not ready")}
+    return fixed.get(why, why)

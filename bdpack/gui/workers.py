@@ -7,6 +7,8 @@ from pathlib import Path
 from PySide6.QtCore import QThread, Signal
 
 from ..compress import probe_methods
+from ..i18n import _, pgettext
+from ..tools import is_cancel
 
 
 class ProbeWorker(QThread):
@@ -79,7 +81,7 @@ class BuildWorker(QThread):
             res = build_all_discs(cb=self.progress.emit, **args)
             self.finished_build.emit({"discs": res})
         except Exception as exc:  # noqa: BLE001
-            if "cancel" in str(exc).lower():
+            if is_cancel(exc):
                 self.finished_build.emit({"cancelled": True})
                 return
             traceback.print_exc()
@@ -108,14 +110,15 @@ class VerifyWorker(QThread):
             res = {"sha_ok": None, "ecc_ok": None, "detail": ""}
             try:
                 alg, want = hash_key(d)
-                self.one.emit(d["disc"], {**res, "detail": f"computing {hash_name(alg)}…"})
+                self.one.emit(d["disc"], {**res, "detail": _("computing {alg}…").format(
+                    alg=hash_name(alg))})
                 res["sha_ok"] = bool(want) and hash_file(d["path"], alg) == want
-                self.one.emit(d["disc"], {**res, "detail": "dvdisaster -t running…"})
+                self.one.emit(d["disc"], {**res, "detail": _("dvdisaster -t running…")})
                 ok, tail = verify(Path(d["path"]))
                 res["ecc_ok"] = ok
                 res["detail"] = tail.splitlines()[-1][:120] if tail else ""
             except Exception as exc:  # noqa: BLE001
-                res["detail"] = f"error: {exc}"[:160]
+                res["detail"] = _("error: {error}").format(error=exc)[:160]
             self.one.emit(d["disc"], res)
         self.done.emit()
 
@@ -145,7 +148,7 @@ class CompressWorker(QThread):
                                      cb=self.progress.emit)
             self.finished_ok.emit(record)
         except Exception as exc:  # noqa: BLE001
-            if "cancel" in str(exc).lower():
+            if is_cancel(exc):
                 self.cancelled.emit()
                 return
             traceback.print_exc()
@@ -175,7 +178,7 @@ class DiscsWorker(QThread):
                               min_roots=self.min_roots, cb=self.progress.emit)
             self.finished_ok.emit(res)
         except Exception as exc:  # noqa: BLE001
-            if "cancel" in str(exc).lower():
+            if is_cancel(exc):
                 self.cancelled.emit()
                 return
             traceback.print_exc()
@@ -267,7 +270,7 @@ class DiscReadWorker(QThread):
             self.out_dir.mkdir(parents=True, exist_ok=True)
             if kind == "image":
                 image = Path(arg)
-                self.status.emit("Testing the image with dvdisaster -t …")
+                self.status.emit(_("Testing the image with dvdisaster -t …"))
                 t = R.dvd_test(image, self.status.emit)
                 n = image.stat().st_size // R.SECTOR
                 self.map = np.full(n, R.GOOD, np.uint8)
@@ -278,15 +281,16 @@ class DiscReadWorker(QThread):
             else:
                 src = R.DriveSource(arg) if kind == "drive" else arg
                 for line in getattr(src, "mount_log", []):
-                    self.status.emit("mount assist: " + line)
+                    self.status.emit(_("mount assist: {line}").format(line=line))
                 # no read on the disc before pass 1: size from the capacity, RS03
                 # parameters later from the sectors read (scratched lead-in safe)
                 lay = R.quick_layout(src) if kind == "drive" else R.detect_layout(src)
                 if kind == "drive":
-                    self.status.emit("Drive locked for exclusive access — Windows cannot touch it "
-                                     "while reading" if getattr(src, "locked", False) else
-                                     "Exclusive drive lock was refused — Windows may still access "
-                                     "the drive")
+                    self.status.emit(_("Drive locked for exclusive access — Windows cannot "
+                                       "touch it while reading")
+                                     if getattr(src, "locked", False) else
+                                     _("Exclusive drive lock was refused — Windows may still "
+                                       "access the drive"))
                 self.layout_ready.emit((lay, src.name))
                 stamp = time.strftime("%Y%m%d_%H%M%S")
                 image = self.out_dir / f"read_{stamp}.iso"
@@ -313,7 +317,7 @@ class DiscReadWorker(QThread):
                                              "not_repairable": True, "stats": stats})
                     return
                 t = {"crc_sectors": []}          # dvdisaster -f reports CRC errors itself
-            self.status.emit("Repairing with dvdisaster -f …")
+            self.status.emit(_("Repairing with dvdisaster -f …"))
             t_fix = time.monotonic()
             fix = R.dvd_fix(image, self._fix_progress_cb(), threads=self.threads)
             n_lost = int(np.count_nonzero((self.map == R.MISSING) | (self.map == R.REPAIRED)))
@@ -412,7 +416,7 @@ class PlainReadWorker(QThread):
             t_start = time.time()
             src = self.source or R.DriveSource(self.device)
             for line in getattr(src, "mount_log", []):
-                self.status.emit("mount assist: " + line)
+                self.status.emit(_("mount assist: {line}").format(line=line))
             lay = R.plain_layout(src)
             self.layout_ready.emit((lay, src.name))
             self.image.parent.mkdir(parents=True, exist_ok=True)
@@ -428,7 +432,7 @@ class PlainReadWorker(QThread):
                 self.finished_read.emit({"image": str(self.image), "refused": rd.drive_refused})
                 return
             t_read = time.time()
-            self.status.emit("computing MD5 / SHA-1 / SHA-256 of the image …")
+            self.status.emit(_("computing MD5 / SHA-1 / SHA-256 of the image …"))
             hs = {"MD5": hashlib.md5(), "SHA-1": hashlib.sha1(), "SHA-256": hashlib.sha256()}
             size = self.image.stat().st_size
             done = 0
@@ -437,55 +441,70 @@ class PlainReadWorker(QThread):
                     for h in hs.values():
                         h.update(chunk)
                     done += len(chunk)
-                    self.hashing.emit(f"hashing {100 * done / max(1, size):.0f}%")
+                    self.hashing.emit(_("hashing {pct:.0f}%").format(
+                        pct=100 * done / max(1, size)))
             digests = {k: h.hexdigest() for k, h in hs.items()}
             ranges = R.unreadable_ranges(rd.map[:rd.N])
             n_bad = sum(b - a + 1 for a, b in ranges)
             good = int((rd.map[:rd.N] == R.GOOD).sum())
-            self.status.emit("checking that the image opens (7-Zip lists its files) …")
+            self.status.emit(_("checking that the image opens (7-Zip lists its files) …"))
             opens = _image_opens(self.image)
             fs = rd.fs_info
             lat = [x for x in rd.latencies]
             slow = sum(1 for x in lat if x[2] == "slow")
             report = self.image.with_name(self.image.name + ".read_report.txt")
-            fill_txt = ("zero-filled" if self.fill == "zero"
-                        else "dvdisaster dead sector markers (ds-marker.c)")
-            lines = [
-                "bdpack read report",
-                "==================",
-                f"bdpack version     : {__version__}",
-                f"Started            : {time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(t_start))}",
-                f"Reading finished   : {time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(t_read))}"
-                f" ({(t_read - t_start) / 60:.1f} min)",
-                f"Drive              : {src.name}",
-                f"Device             : {self.device or '(simulated)'}",
-                f"Medium             : {getattr(src, 'profile', '?')}",
-                f"Drive capacity     : {(fs or {}).get('capacity', rd.N):,} sectors (READ CAPACITY)",
-                ("Data area          : " + (f"{fs['found']} sectors → read and imaged to "
-                                            f"sector {rd.N:,}" if fs else
-                                            "no ISO 9660 / UDF volume found — whole capacity")),
-                f"Image sectors      : {rd.N:,} x 2048 bytes = {rd.N * 2048:,} bytes",
-                f"Read unit          : {rd.dblock} sectors (final unit), aligned",
-                "Method             : READ(12), drive retry count 0, strict error recovery "
-                "(TB/RC/PER/DTE/DCR off),",
-                "                     60 s per command, latency-triggered leaps "
-                f"(slow >= {rd.slow_s * 1000:.0f} ms), refine sweeps "
-                f"{', '.join(str(x) for x in rd.REFINE_LEAPS)} sectors",
-                f"Read               : {good:,} sectors ({100 * good / max(1, rd.N):.4f}%)",
-                f"Not readable       : {n_bad:,} sectors in {len(ranges):,} ranges — {fill_txt}",
-                f"Read errors        : {st.errors:,} · slow blocks (drive re-read internally): "
-                f"{slow:,}",
-                f"Stopped by the user: {'yes' if self.stop_event.is_set() else 'no'}",
-                "",
-                "Image              : " + str(self.image),
-                f"Image size         : {size:,} bytes",
-                f"Image opens        : {opens['text']}",
-            ] + [f"{k:<19}: {v}" for k, v in digests.items()] + [
-                "",
-                "Unreadable sector ranges (first - last, count):",
-            ] + [f"  {a:>12,} - {b:>12,}  {b - a + 1:>10,}" for a, b in ranges[:5000]] + (
-                [f"  … {len(ranges) - 5000:,} more ranges (see the .map.npy file)"]
-                if len(ranges) > 5000 else []) + (["  none"] if not ranges else [])
+            fill_txt = (_("zero-filled") if self.fill == "zero"
+                        else _("dvdisaster dead sector markers (ds-marker.c)"))
+            stamp = lambda t: time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(t))  # noqa: E731
+            rows = [
+                (_("bdpack version"), __version__),
+                (_("Started"), stamp(t_start)),
+                (_("Reading finished"), _("{when} ({min:.1f} min)").format(
+                    when=stamp(t_read), min=(t_read - t_start) / 60)),
+                (_("Drive"), src.name),
+                (_("Device"), self.device or _("(simulated)")),
+                (_("Medium"), getattr(src, "profile", "?")),
+                (_("Drive capacity"), _("{n:,} sectors (READ CAPACITY)").format(
+                    n=(fs or {}).get("capacity", rd.N))),
+                (_("Data area"), _("{found} sectors → read and imaged to sector {n:,}").format(
+                    found=fs["found"], n=rd.N) if fs else
+                    _("no ISO 9660 / UDF volume found — whole capacity")),
+                (_("Image sectors"), _("{n:,} x 2048 bytes = {b:,} bytes").format(
+                    n=rd.N, b=rd.N * 2048)),
+                (_("Read unit"), _("{n} sectors (final unit), aligned").format(n=rd.dblock)),
+                (_("Method"), _("READ(12), drive retry count 0, strict error recovery "
+                                "(TB/RC/PER/DTE/DCR off),")),
+                ("", _("60 s per command, latency-triggered leaps (slow >= {ms:.0f} ms), "
+                       "refine sweeps {leaps} sectors").format(
+                    ms=rd.slow_s * 1000, leaps=", ".join(str(x) for x in rd.REFINE_LEAPS))),
+                (pgettext("report", "Read"), _("{n:,} sectors ({pct:.4f}%)").format(
+                    n=good, pct=100 * good / max(1, rd.N))),
+                (_("Not readable"), _("{n:,} sectors in {r:,} ranges — {fill}").format(
+                    n=n_bad, r=len(ranges), fill=fill_txt)),
+                (_("Read errors"), _("{n:,} · slow blocks (drive re-read internally): "
+                                     "{slow:,}").format(n=st.errors, slow=slow)),
+                (_("Stopped by the user"), _("yes") if self.stop_event.is_set() else _("no")),
+                None,
+                (_("Image"), str(self.image)),
+                (_("Image size"), _("{n:,} bytes").format(n=size)),
+                (_("Image opens"), opens["text"]),
+            ] + [(k, v) for k, v in digests.items()]
+            width = max([19] + [len(r[0]) for r in rows if r])
+            lines = [_("bdpack read report"), "=" * len(_("bdpack read report"))]
+            for r in rows:
+                if r is None:
+                    lines.append("")
+                elif r[0]:
+                    lines.append(f"{r[0]:<{width}}: {r[1]}")
+                else:                                    # continuation of the line above
+                    lines.append(" " * (width + 2) + r[1])
+            lines += ["", _("Unreadable sector ranges (first - last, count):")]
+            lines += [f"  {a:>12,} - {b:>12,}  {b - a + 1:>10,}" for a, b in ranges[:5000]]
+            if len(ranges) > 5000:
+                lines.append(_("  … {n:,} more ranges (see the .map.npy file)").format(
+                    n=len(ranges) - 5000))
+            if not ranges:
+                lines.append(_("  none"))
             report.write_text("\n".join(lines) + "\n", encoding="utf-8")
             self.finished_read.emit({"image": str(self.image), "report": str(report),
                                      "digests": digests, "good": good, "bad": n_bad,
@@ -508,14 +527,15 @@ def _image_opens(image: Path) -> dict:
                            capture_output=True, text=True, errors="replace", timeout=600,
                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except Exception as exc:  # noqa: BLE001
-        return {"ok": False, "entries": 0, "text": f"not checked ({exc})"}
+        return {"ok": False, "entries": 0, "text": _("not checked ({error})").format(error=exc)}
     entries = sum(1 for ln in r.stdout.splitlines() if ln.startswith("Path = "))
     ok = r.returncode == 0 and entries > 0
     err = next((ln.strip() for ln in (r.stdout + r.stderr).splitlines()
                 if "ERROR" in ln.upper() or "Can not open" in ln), "")
     return {"ok": ok, "entries": entries,
-            "text": (f"yes — 7-Zip lists {entries:,} files and folders" if ok else
-                     f"NO — 7-Zip cannot open it ({err or f'exit code {r.returncode}'})")}
+            "text": (_("yes — 7-Zip lists {n:,} files and folders").format(n=entries) if ok else
+                     _("NO — 7-Zip cannot open it ({why})").format(
+                         why=err or _("exit code {rc}").format(rc=r.returncode)))}
 
 
 class UpdateWorker(QThread):

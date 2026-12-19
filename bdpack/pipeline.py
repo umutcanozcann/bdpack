@@ -20,7 +20,9 @@ from typing import Callable
 from .budget import Budget
 from .compress import METHODS
 from .engine import STAGES
-from .tools import (ABORT, HASH_NAME, HASH_ALG, NO_WINDOW, env_with_tools, hash_name,
+from .durability import fmt_num as _num
+from .i18n import N_, _
+from .tools import (ABORT, Aborted, HASH_NAME, HASH_ALG, NO_WINDOW, env_with_tools, hash_name,
                     hash_file, hash_key, jlog, job_cwd, new_hash, resolve, track, winpath)
 
 PCT = re.compile(r"(\d{1,3})\s*%")
@@ -58,7 +60,7 @@ def _emit(cb: Callback | None, p: Progress) -> None:
     from .tools import note_progress
     extra = ""
     if p.workers is not None:
-        extra = (f"{len(p.workers)} workers · {p.chunks_done}/{p.chunks_total} parts · "
+        extra = (f"{len(p.workers)} workers · {p.chunks_done}/{p.chunks_total} parts · "  # debug log
                  f"total {sum(w['speed'] for w in p.workers) / 1e6:.2f} MB/s · "
                  f"read {p.bytes_done:,} → ZIP {p.out_bytes:,} bytes")
     note_progress(p.stage, p.fraction, p.bytes_done, p.bytes_total, p.line,
@@ -114,7 +116,7 @@ def _popen_zip(args: list[str], base: Progress, cb: Callback | None,
                 out = 0
             _emit(cb, Progress(base.disc, base.disc_total, base.stage,
                                state["frac"] if state["frac"] > 0 else None,
-                               f"ZIP written: {out / 2**20:.1f} MiB",
+                               _("ZIP written: {mib} MiB").format(mib=_num(out / 2**20, 1)),
                                file=cur, files_done=done, files_total=len(sizes),
                                bytes_done=int(state["frac"] * total_bytes),
                                bytes_total=total_bytes, out_bytes=out))
@@ -125,7 +127,7 @@ def _popen_zip(args: list[str], base: Progress, cb: Callback | None,
     while True:
         if ABORT.is_set():
             proc.kill()
-            raise RuntimeError("job cancelled")
+            raise Aborted(_("job cancelled"))
         chunk = proc.stdout.read(256)
         if not chunk:
             break
@@ -144,7 +146,7 @@ def _popen_zip(args: list[str], base: Progress, cb: Callback | None,
                         done += 1
                     cur = name
                 _emit(cb, Progress(base.disc, base.disc_total, base.stage,
-                                   max(last_frac, 0.0), f"file: {name}",
+                                   max(last_frac, 0.0), _("file: {name}").format(name=name),
                                    file=name, files_done=done, files_total=len(sizes),
                                    bytes_done=int(max(last_frac, 0) * total_bytes),
                                    bytes_total=total_bytes))
@@ -163,18 +165,18 @@ def _popen_zip(args: list[str], base: Progress, cb: Callback | None,
                 bdone = int(frac * total_bytes)
                 _emit(cb, Progress(
                     base.disc, base.disc_total, base.stage, frac,
-                    f"{int(frac * 100)}% · {cur or '-'} · "
-                    f"{bdone / 2**20:.1f} / {total_bytes / 2**20:.1f} MiB · "
-                    f"{bdone / elapsed / 2**20:.1f} MiB/s",
+                    _("{pct}% · {file} · {done} / {total} MiB · {speed} MiB/s").format(
+                        pct=int(frac * 100), file=cur or "-", done=_num(bdone / 2**20, 1),
+                        total=_num(total_bytes / 2**20, 1), speed=_num(bdone / elapsed / 2**20, 1)),
                     file=cur, files_done=done, files_total=len(sizes),
                     bytes_done=bdone, bytes_total=total_bytes,
                     speed_bps=bdone / elapsed))
     stopw.set()
     code = proc.wait()
     if code != 0:
-        raise RuntimeError(f"7z failed ({code}): {last}")
+        raise RuntimeError(_("7z failed ({code}): {last}").format(code=code, last=last))
     _emit(cb, Progress(base.disc, base.disc_total, base.stage, 1.0,
-                       "ZIP done", file=cur, files_done=len(sizes),
+                       _("ZIP done"), file=cur, files_done=len(sizes),
                        files_total=len(sizes), bytes_done=total_bytes,
                        bytes_total=total_bytes,
                        speed_bps=total_bytes / max(time.time() - t0, 1e-6)))
@@ -184,7 +186,7 @@ def _popen_zip(args: list[str], base: Progress, cb: Callback | None,
 def _popen(args: list[str], pattern: re.Pattern | None, base: Progress,
            cb: Callback | None, divisor: float = 100.0,
            bytes_total: int = 0, file_name: str = "") -> int:
-    jlog("command: " + " ".join(str(x) for x in args))
+    jlog(_("command: {cmd}").format(cmd=" ".join(str(x) for x in args)))
     proc = track(subprocess.Popen(
         args, env=env_with_tools(), stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
@@ -198,7 +200,7 @@ def _popen(args: list[str], pattern: re.Pattern | None, base: Progress,
     while True:
         if ABORT.is_set():
             proc.kill()
-            raise RuntimeError("job cancelled")
+            raise Aborted(_("job cancelled"))
         chunk = proc.stdout.read(512)
         if not chunk:
             break
@@ -227,9 +229,11 @@ def _popen(args: list[str], pattern: re.Pattern | None, base: Progress,
     if buf.strip():
         last = buf.strip()
     code = proc.wait()
-    jlog(f"exit {code}: {Path(args[0]).name} · {last[:160]}")
+    jlog(_("exit {code}: {tool} · {last}").format(code=code, tool=Path(args[0]).name,
+                                                  last=last[:160]))
     if code != 0:
-        raise RuntimeError(f"{Path(args[0]).name} failed ({code}): {last}")
+        raise RuntimeError(_("{tool} failed ({code}): {last}").format(
+            tool=Path(args[0]).name, code=code, last=last))
     _emit(cb, Progress(base.disc, base.disc_total, base.stage, 1.0, last,
                        file=file_name,
                        bytes_done=bytes_total, bytes_total=bytes_total))
@@ -277,8 +281,10 @@ def build_disc(sources: list[str | Path], workdir: str | Path, budget: Budget,
                     _emit(cb, Progress(
                         disc, disc_total, "zip",
                         min(1.0, overall / total_bytes),
-                        f"{s_path.name}: {done / 2**20:.1f} / {size / 2**20:.1f} MiB "
-                        f"({n_workers} workers · {len(src_list)} sources in parallel)",
+                        _("{name}: {done} / {size} MiB "
+                          "({workers} workers · {sources} sources in parallel)").format(
+                            name=s_path.name, done=_num(done / 2**20, 1), size=_num(size / 2**20, 1),
+                            workers=n_workers, sources=len(src_list)),
                         file=s_path.name, files_done=i - 1,
                         files_total=len(src_list), bytes_done=overall,
                         bytes_total=total_bytes))
@@ -293,7 +299,7 @@ def build_disc(sources: list[str | Path], workdir: str | Path, budget: Budget,
             for f in futs:
                 for c in f.result():
                     parts.extend(c.parts)
-        _emit(cb, Progress(disc, disc_total, "zip", 1.0, "ZIP done",
+        _emit(cb, Progress(disc, disc_total, "zip", 1.0, _("ZIP done"),
                            files_done=len(src_list), files_total=len(src_list),
                            bytes_done=total_bytes, bytes_total=total_bytes))
     else:
@@ -304,11 +310,13 @@ def build_disc(sources: list[str | Path], workdir: str | Path, budget: Budget,
     zip_bytes = sum(p.stat().st_size for p in parts)
     if zip_bytes > budget.data_bytes:
         raise RuntimeError(
-            f"ZIP exceeds the budget: {zip_bytes:,} > {budget.data_bytes:,} bytes")
+            _("ZIP exceeds the budget: {zip} > {budget} bytes").format(
+                zip=_num(zip_bytes), budget=_num(budget.data_bytes)))
 
     iso_path = work / "disc01.iso"
     iso_path.unlink(missing_ok=True)
-    _emit(cb, Progress(disc, disc_total, "iso", 0.0, "Writing ISO: disc01.iso"))
+    _emit(cb, Progress(disc, disc_total, "iso", 0.0,
+                       _("Writing ISO: {name}").format(name="disc01.iso")))
     from .iso import make_iso
     stop = threading.Event()
     total_in = max(1, sum(p.stat().st_size for p in parts))
@@ -342,7 +350,7 @@ def build_disc(sources: list[str | Path], workdir: str | Path, budget: Budget,
         stop2.set()
         watcher2.join(timeout=2)
     _emit(cb, Progress(disc, disc_total, "ecc", 0.0,
-                       "Computing ECC: disc01-aug.iso"))
+                       _("Computing ECC: {name}").format(name="disc01-aug.iso")))
     _popen([resolve("dvdisaster"), "-i", str(aug_path), "-mRS03",
             "-n", str(medium_sectors), "-c"],
            ECC_PCT, Progress(disc, disc_total, "ecc", None), cb,
@@ -382,7 +390,7 @@ def _hash_file(path: Path, cb: Callback | None, base: Progress, label: str) -> s
     with open(path, "rb") as f:
         while True:
             if ABORT.is_set():
-                raise RuntimeError("job cancelled")
+                raise Aborted(_("job cancelled"))
             blk = f.read(8 * 2**20)
             if not blk:
                 break
@@ -392,7 +400,8 @@ def _hash_file(path: Path, cb: Callback | None, base: Progress, label: str) -> s
             if frac - last >= 0.001:
                 last = frac
                 _emit(cb, Progress(base.disc, base.disc_total, base.stage, frac,
-                                   f"{label} · {HASH_NAME} {frac * 100:.1f}%",
+                                   _("{label} · {hash} {pct}%").format(
+                                       label=label, hash=HASH_NAME, pct=_num(frac * 100, 1)),
                                    file=path.name, bytes_done=done, bytes_total=total,
                                    speed_bps=done / max(time.time() - t0, 1e-6)))
     return h.hexdigest()
@@ -413,7 +422,7 @@ def _hash_zips(paths: list[Path], cb: Callback | None) -> dict:
         with open(path, "rb") as f:
             while True:
                 if ABORT.is_set():
-                    raise RuntimeError("job cancelled")
+                    raise Aborted(_("job cancelled"))
                 blk = f.read(8 * 2**20)
                 if not blk:
                     break
@@ -433,7 +442,8 @@ def _hash_zips(paths: list[Path], cb: Callback | None) -> dict:
             with lock:
                 d = done[0]
             _emit(cb, Progress(1, 1, "check", 0.25 * min(1.0, d / total),   # first quarter of the step
-                               f"{HASH_NAME} of ZIP files · {len(out)}/{len(paths)}",
+                               _("{hash} of ZIP files · {done}/{total}").format(
+                                   hash=HASH_NAME, done=len(out), total=len(paths)),
                                bytes_done=d, bytes_total=total,
                                speed_bps=d / max(time.time() - t0, 1e-6)))
     return out
@@ -461,17 +471,19 @@ def _verify_roundtrip(src_list: list[Path], chunks_by_src: dict, src_hash: dict,
         whole = new_hash()
         for c in chunks_by_src[i]:
             if len(c.parts) != 1:
-                raise RuntimeError(f"part {c.index}: unexpected volume count {len(c.parts)}")
+                raise RuntimeError(_("part {index}: unexpected volume count {count}").format(
+                    index=c.index, count=len(c.parts)))
             part_h = new_hash()
             n = 0
             with zipfile.ZipFile(c.parts[0]) as zf:
                 infos = zf.infolist()
                 if len(infos) != 1:
-                    raise RuntimeError(f"{c.parts[0].name}: {len(infos)} entries (expected 1)")
+                    raise RuntimeError(_("{name}: {count} entries (expected 1)").format(
+                        name=c.parts[0].name, count=len(infos)))
                 with zf.open(infos[0]) as f:
                     while True:
                         if ABORT.is_set():
-                            raise RuntimeError("job cancelled")
+                            raise Aborted(_("job cancelled"))
                         blk = f.read(8 * 2**20)
                         if not blk:
                             break
@@ -483,19 +495,22 @@ def _verify_roundtrip(src_list: list[Path], chunks_by_src: dict, src_hash: dict,
                         if frac - last >= 0.001:
                             last = frac
                             _emit(cb, Progress(1, 1, "check", 0.25 + 0.75 * frac,
-                                               f"round trip: extracting {c.parts[0].name}",
+                                               _("round trip: extracting {name}").format(
+                                                   name=c.parts[0].name),
                                                file=c.parts[0].name, bytes_done=done,
                                                bytes_total=total_bytes,
                                                speed_bps=done / max(time.time() - t0, 1e-6)))
             if n != c.length:
-                raise RuntimeError(f"{c.parts[0].name}: extracted {n:,} ≠ range {c.length:,} bytes")
+                raise RuntimeError(_("{name}: extracted {n} ≠ range {length} bytes").format(
+                    name=c.parts[0].name, n=_num(n), length=_num(c.length)))
             if not c.raw_hash or part_h.hexdigest() != c.raw_hash:
-                raise RuntimeError(f"{c.parts[0].name}: extracted content does not match the "
-                                   f"compressed data (ZIP written corrupt) — packing stopped")
+                raise RuntimeError(_("{name}: extracted content does not match the "
+                                     "compressed data (ZIP written corrupt) — packing stopped"
+                                     ).format(name=c.parts[0].name))
         if whole.hexdigest() != src_hash[i]:
-            raise RuntimeError(
-                f"{src_list[i - 1].name}: {HASH_NAME} does not match after joining the parts "
-                f"— packing stopped")
+            raise RuntimeError(_(
+                "{name}: {hash} does not match after joining the parts "
+                "— packing stopped").format(name=src_list[i - 1].name, hash=HASH_NAME))
     return zip_hash
 
 
@@ -521,16 +536,17 @@ def _first_read(sp: Path, bounds: list[tuple[int, int]], cb: Callback | None,
                 ph = new_hash()
                 k += 1
             if ABORT.is_set():
-                raise RuntimeError("job cancelled")
+                raise Aborted(_("job cancelled"))
             try:
                 blk = rd.read()
             except OSError as exc:
                 # With uncached reads the drive does not hide the error (on a normal
                 # read Windows retries and may return different data — G: ADATA, 29.11.2026).
-                msg = (f"SOURCE UNREADABLE — {sp} · the drive reported a read error in "
-                       f"bytes {pos:,}–{pos + rd.block:,} ({exc}). The drive or its "
-                       f"connection is not reliable; the job was stopped so that no faulty "
-                       f"data gets packed, and no compression record was written.")
+                msg = _("SOURCE UNREADABLE — {path} · the drive reported a read error in "
+                        "bytes {start}–{end} ({error}). The drive or its "
+                        "connection is not reliable; the job was stopped so that no faulty "
+                        "data gets packed, and no compression record was written.").format(
+                    path=sp, start=_num(pos), end=_num(pos + rd.block), error=exc)
                 jlog(msg)
                 raise RuntimeError(msg) from exc
             if not blk:
@@ -540,7 +556,8 @@ def _first_read(sp: Path, bounds: list[tuple[int, int]], cb: Callback | None,
             off = 0
             while off < len(blk):
                 if k >= len(ends):
-                    raise RuntimeError(f"{sp.name}: file grew while being read")
+                    raise RuntimeError(_("{name}: file grew while being read").format(
+                        name=sp.name))
                 take = min(len(blk) - off, ends[k] - pos)
                 ph.update(mv[off:off + take])
                 off += take
@@ -553,12 +570,14 @@ def _first_read(sp: Path, bounds: list[tuple[int, int]], cb: Callback | None,
             if frac - last >= 0.001:
                 last = frac
                 _emit(cb, Progress(1, 1, "hash", frac,
-                                   f"read 1 ({HASH_NAME}): {sp.name} · {pos / 2**20:.0f} MiB",
+                                   _("read 1 ({hash}): {name} · {mib} MiB").format(
+                                       hash=HASH_NAME, name=sp.name, mib=_num(pos / 2**20, 0)),
                                    file=sp.name, files_done=i - 1, files_total=n_src,
                                    bytes_done=base_done + pos, bytes_total=total_bytes,
                                    speed_bps=pos / max(time.time() - t0, 1e-6)))
     if pos != sp.stat().st_size or len(parts) != len(bounds):
-        raise RuntimeError(f"{sp.name}: {pos:,} bytes read differs from the file size")
+        raise RuntimeError(_("{name}: {n} bytes read differs from the file size").format(
+            name=sp.name, n=_num(pos)))
     return whole.hexdigest(), parts, mode
 
 
@@ -608,17 +627,19 @@ def compress_sources(sources: list[str | Path], workdir: str | Path, *,
     for p in src_list:
         other = seen.setdefault(p.name.lower(), p)
         if other is not p:
-            raise RuntimeError(f"two sources have the same file name: {other} and {p} — "
-                               "the restore kit would write both to the same file; "
-                               "rename one of them")
+            raise RuntimeError(_("two sources have the same file name: {a} and {b} — "
+                                 "the restore kit would write both to the same file; "
+                                 "rename one of them").format(a=other, b=p))
     work = Path(workdir)
     work.mkdir(parents=True, exist_ok=True)
     set_job_dir(work)
     total_bytes = max(1, sum(p.stat().st_size for p in src_list))
     t0 = time.time()
     started = time.strftime("%Y-%m-%dT%H:%M:%S%z")
-    jlog(f"COMPRESSION started · {label} · {method} · {parallel} workers · "
-         + " | ".join(f"{p} ({p.stat().st_size:,} bytes)" for p in src_list))
+    jlog(_("COMPRESSION started · {label} · {method} · {workers} workers · {sources}").format(
+        label=label, method=method, workers=parallel,
+        sources=" | ".join(_("{path} ({size} bytes)").format(path=p, size=_num(p.stat().st_size))
+                           for p in src_list)))
     tools_info = {k: tool_info(k) for k in ("7z", "xorriso", "dvdisaster")}
     source_info = [{"path": str(p), "size": p.stat().st_size,
                     "modified": time.strftime("%Y-%m-%dT%H:%M:%S%z",
@@ -641,8 +662,10 @@ def compress_sources(sources: list[str | Path], workdir: str | Path, *,
         acc_h += sp.stat().st_size
         source_info[i - 1][HASH_ALG] = src_hash[i]
         source_info[i - 1]["read_mode"] = mode
-        jlog(f"read 1 finished · {sp.name} · {HASH_NAME} {src_hash[i]} · {mode} · "
-             f"{len(bounds)} part{'' if len(bounds) == 1 else 's'}")
+        jlog((_("read 1 finished · {name} · {hash} {digest} · {mode} · {n} part")
+              if len(bounds) == 1 else
+              _("read 1 finished · {name} · {hash} {digest} · {mode} · {n} parts")).format(
+            name=sp.name, hash=HASH_NAME, digest=src_hash[i], mode=mode, n=len(bounds)))
 
     # ---- 1) parallel part compression (read 2) -----------------------------
     lock = threading.Lock()
@@ -665,8 +688,9 @@ def compress_sources(sources: list[str | Path], workdir: str | Path, *,
                 ctot = sum(x["total"] for x in wstate.values())
                 written = sum(x.get("written", 0) for x in wstate.values())
                 _emit(cb, Progress(1, 1, "zip", min(1.0, overall / total_bytes),
-                                   f"{s_path.name}: {done / 2**20:.1f} / "
-                                   f"{size / 2**20:.1f} MiB ({n_workers} workers)",
+                                   _("{name}: {done} / {size} MiB ({workers} workers)"
+                                     ).format(name=s_path.name, done=_num(done / 2**20, 1),
+                                              size=_num(size / 2**20, 1), workers=n_workers),
                                    file=s_path.name, files_done=i - 1,
                                    files_total=len(src_list), bytes_done=overall,
                                    bytes_total=total_bytes,
@@ -699,44 +723,50 @@ def compress_sources(sources: list[str | Path], workdir: str | Path, *,
                     raise
     if mismatch is not None:
         ABORT.clear()
-        jlog(f"READ MISMATCH · {mismatch}")
-        raise RuntimeError(
+        jlog(_("READ MISMATCH · {detail}").format(detail=mismatch))
+        raise RuntimeError(_(
             "SOURCE DIFFERED BETWEEN THE TWO READS — the source drive or its connection is "
             "not reliable; the job was stopped at the first differing part so that no faulty "
-            f"data gets packed, and no compression record was written.\n{mismatch}")
-    _emit(cb, Progress(1, 1, "zip", 1.0, "ZIP done",
+            "data gets packed, and no compression record was written.\n{detail}").format(
+            detail=mismatch))
+    _emit(cb, Progress(1, 1, "zip", 1.0, _("ZIP done"),
                        bytes_done=total_bytes, bytes_total=total_bytes))
 
     # ---- 1b) comparison of the two reads + round trip (verify=True) ----------
     zip_hash: dict = {}
     for i in sorted(chunks_by_src):               # always: is byte coverage complete
         if sum(c.length for c in chunks_by_src[i]) != src_list[i - 1].stat().st_size:
-            raise RuntimeError(f"{src_list[i - 1].name}: parts do not cover the file")
+            raise RuntimeError(_("{name}: parts do not cover the file").format(
+                name=src_list[i - 1].name))
     if verify:
         mismatches = []
         for i in sorted(chunks_by_src):
             ref = src_part_hash[i]
             cs = chunks_by_src[i]
             if len(ref) != len(cs):
-                raise RuntimeError(f"{src_list[i - 1].name}: part count differs between the two reads")
+                raise RuntimeError(_("{name}: part count differs between the two reads").format(
+                    name=src_list[i - 1].name))
             for c, h1 in zip(cs, ref):
                 if c.raw_hash != h1:
-                    mismatches.append(f"{src_list[i - 1].name} part {c.index} "
-                                      f"(bytes {c.start:,}–{c.end:,}): read 1 {h1} · "
-                                      f"read 2 {c.raw_hash or 'none'}")
+                    mismatches.append(_("{name} part {index} "
+                                        "(bytes {start}–{end}): read 1 {h1} · "
+                                        "read 2 {h2}").format(
+                        name=src_list[i - 1].name, index=c.index, start=_num(c.start), end=_num(c.end),
+                        h1=h1, h2=c.raw_hash or _("none")))
         if mismatches:
             for x in mismatches:
-                jlog(f"READ MISMATCH · {x}")
+                jlog(_("READ MISMATCH · {detail}").format(detail=x))
             raise RuntimeError(
-                f"SOURCE DIFFERED BETWEEN THE TWO READS ({len(mismatches)} parts) — the source "
-                f"drive or its connection is not reliable; the job was stopped so that no "
-                f"faulty data gets packed, and no compression record was written.\n"
+                _("SOURCE DIFFERED BETWEEN THE TWO READS ({n} parts) — the source "
+                  "drive or its connection is not reliable; the job was stopped so that no "
+                  "faulty data gets packed, and no compression record was written.\n"
+                  ).format(n=len(mismatches))
                 + "\n".join(mismatches[:10])
                 + ("\n…" if len(mismatches) > 10 else ""))
-        _emit(cb, Progress(1, 1, "check", 0.0, "both reads identical · starting round trip",
+        _emit(cb, Progress(1, 1, "check", 0.0, _("both reads identical · starting round trip"),
                            bytes_done=0, bytes_total=total_bytes))
         zip_hash = _verify_roundtrip(src_list, chunks_by_src, src_hash, cb, total_bytes)
-        _emit(cb, Progress(1, 1, "check", 1.0, "verification done",
+        _emit(cb, Progress(1, 1, "check", 1.0, _("verification done"),
                            bytes_done=total_bytes, bytes_total=total_bytes))
 
     # Avoid name collisions inside the ISO: unique, sequence-numbered names
@@ -769,21 +799,17 @@ def compress_sources(sources: list[str | Path], workdir: str | Path, *,
         "method": method, "parallel_workers": parallel,
         "hash_algorithm": HASH_NAME,
         "verified": bool(verify),
-        "verification": ("source read twice (read 1: "
-                         + "; ".join(sorted({k.get("read_mode", "-") for k in source_info}))
-                         + f"; read 2 during compression), the {HASH_NAME} hashes of both "
-                         f"reads match part by part; every ZIP was extracted and its content "
-                         f"compared with the source (round trip)")
-                        if verify else
-                        "OFF — no hashes computed during compression (byte coverage only)",
+        # stored in English (the record is data); shown translated via verification_text()
+        "verification": verification_text(bool(verify), source_info, translate=False),
         "tools": tools_info, "source_info": source_info, "sources": sources_out,
         "source_total_bytes": sum(s["size"] for s in sources_out),
         "zip_total_bytes": sum(p["size"] for s in sources_out for p in s["parts"]),
     }
     (work / RECORD_NAME).write_text(json.dumps(record, indent=2, ensure_ascii=False),
                                   encoding="utf-8")
-    jlog(f"COMPRESSION finished · {record['source_total_bytes']:,} → "
-         f"{record['zip_total_bytes']:,} bytes · verification: {record['verification']}"
+    jlog(_("COMPRESSION finished · {src} → {zip} bytes · verification: {verification}"
+           ).format(src=_num(record["source_total_bytes"]), zip=_num(record["zip_total_bytes"]),
+                    verification=verification_text(bool(verify), source_info))
          + ("".join(f" | {x['name']} {HASH_NAME} {x[HASH_ALG]}" for x in sources_out)
             if verify else ""))
     clear_job_tmp()
@@ -816,8 +842,8 @@ def load_record(workdir: str | Path) -> dict:
         t_path = next((work / n for n in ("production_record.json", "uretim_tutanagi.json")
                        if (work / n).exists()), None)
         if t_path is None:
-            raise FileNotFoundError(f"{work}: neither a compression record nor a "
-                                    "production record was found")
+            raise FileNotFoundError(_("{work}: neither a compression record nor a "
+                                      "production record was found").format(work=work))
         t = record_en(json.loads(t_path.read_text(encoding="utf-8")))
         sources = [{**{k: v for k, v in s.items() if k != "parts"},
                     "parts": [{k: v for k, v in pp.items() if k != "disc"}
@@ -840,7 +866,7 @@ def load_record(workdir: str | Path) -> dict:
         for pp in s["parts"]:
             f = iso_dir / pp["name"]
             if not f.exists() or f.stat().st_size != pp["size"]:
-                raise RuntimeError(f"part missing or size differs: {f}")
+                raise RuntimeError(_("part missing or size differs: {file}").format(file=f))
     return record
 
 
@@ -957,14 +983,17 @@ def build_discs(record: dict, workdir: str | Path, medium_sectors: int,
     work = Path(workdir)
     set_job_dir(work)
     t0 = time.time()
-    jlog(f"DISC PRODUCTION started · {len(groups)} disc{'' if len(groups) == 1 else 's'} · medium {medium_sectors:,} sectors")
+    jlog((_("DISC PRODUCTION started · {n} disc · medium {sectors} sectors")
+          if len(groups) == 1 else
+          _("DISC PRODUCTION started · {n} discs · medium {sectors} sectors")).format(
+        n=len(groups), sectors=_num(medium_sectors)))
     label = record.get("case", "BDPACK") if label is None else label
     operator = record.get("operator", "") if operator is None else operator
     iso_dir = work / "parts_iso"
     flat = [p for s in record["sources"] for p in s["parts"]]
     part_disc = {flat[j]["name"]: di for di, g in enumerate(groups, 1) for j in g}
     if sorted(j for g in groups for j in g) != list(range(len(flat))):
-        raise RuntimeError("the distribution does not contain every part exactly once")
+        raise RuntimeError(_("the distribution does not contain every part exactly once"))
     n = len(groups)
     global_sources = [{**{k: v for k, v in s.items() if k != "parts"},
                        "parts": [{**p, "disc": part_disc[p["name"]]}
@@ -986,7 +1015,7 @@ def build_discs(record: dict, workdir: str | Path, medium_sectors: int,
         iso_path.unlink(missing_ok=True)
         payload = group + kit
         total_payload = max(1, sum(p.stat().st_size for p in payload))
-        _emit(cb, Progress(i, n, "iso", 0.0, f"Writing ISO: {iso_path.name}",
+        _emit(cb, Progress(i, n, "iso", 0.0, _("Writing ISO: {name}").format(name=iso_path.name),
                            file=iso_path.name, bytes_total=total_payload))
         stop = threading.Event()
         threading.Thread(
@@ -1018,18 +1047,20 @@ def build_discs(record: dict, workdir: str | Path, medium_sectors: int,
         hdr = parse_header(aug_path, sector=payload_sectors)
         roots = hdr["eccBytes"]
         if roots < min_roots:
-            raise RuntimeError(f"disc{i:02d}: roots {roots} < minimum {min_roots}")
+            raise RuntimeError(_("disc{i:02d}: roots {roots} < minimum {min}").format(
+                i=i, roots=roots, min=min_roots))
         aug_bytes = aug_path.stat().st_size
         if aug_bytes > medium_sectors * 2048:
-            raise RuntimeError(f"disc{i:02d}: image larger than the medium ({aug_bytes:,} bytes)")
+            raise RuntimeError(_("disc{i:02d}: image larger than the medium ({n} bytes)").format(
+                i=i, n=_num(aug_bytes)))
         aug_hash = _hash_file(aug_path, cb, Progress(i, n, "ecc", None), aug_path.name)
-        _emit(cb, Progress(i, n, "ecc", None, "Computing durability metrics",
+        _emit(cb, Progress(i, n, "ecc", None, _("Computing durability metrics"),
                            file=aug_path.name))
         dur = _durability(roots, int(hdr["sectorsPerLayer"]), work / f"disc{i:02d}",
-                          f"Disc {i}/{n}", payload_sectors=payload_sectors,
+                          _("Disc {i}/{n}").format(i=i, n=n), payload_sectors=payload_sectors,
                           medium_sectors=medium_sectors)
         for w in dur.get("warnings", []):
-            jlog(f"⚠ disc {i}: {w}")
+            jlog(_("⚠ disc {i}: {warning}").format(i=i, warning=w))
         (work / f"{aug_path.name}.sha256").unlink(missing_ok=True)   # side file of an older version
         (work / f"{aug_path.name}.{HASH_ALG}").write_text(
             f"{aug_hash} *{aug_path.name}\n", encoding="ascii")
@@ -1067,11 +1098,12 @@ def build_discs(record: dict, workdir: str | Path, medium_sectors: int,
         "durability_sources": _durability_sources(),
         "verification": f"Compression: {record.get('verification', '-')}. The "
                         f"{HASH_NAME} hash of every image is in its .{HASH_ALG} file.",
-    })
+    }, record)
     for r in results:
-        jlog(f"disc {r['disc']}/{r['disc_total']} · {Path(r['path']).name} · "
-             f"roots {r['ecc']['roots']} · {HASH_NAME} {r[HASH_ALG]}")
-    jlog("DISC PRODUCTION finished · record: production_record.txt")
+        jlog(_("disc {disc}/{total} · {name} · roots {roots} · {hash} {digest}").format(
+            disc=r["disc"], total=r["disc_total"], name=Path(r["path"]).name,
+            roots=r["ecc"]["roots"], hash=HASH_NAME, digest=r[HASH_ALG]))
+    jlog(_("DISC PRODUCTION finished · record: {name}").format(name="production_record.txt"))
     clear_job_tmp()
     set_job_dir(None)
     return results
@@ -1091,7 +1123,8 @@ def _durability(roots: int, layer: int, stem: Path, title: str,
     try:
         d = summary(roots, layer, full=True, payload_sectors=payload_sectors, **mk)
     except Exception as exc:  # numpy missing, etc.
-        jlog(f"durability: full model could not be computed ({exc}); exact metrics only")
+        jlog(_("durability: full model could not be computed ({error}); exact metrics only"
+               ).format(error=exc))
         try:
             d = summary(roots, layer, radial=False, payload_sectors=payload_sectors, **mk)
             d["model_error"] = str(exc)
@@ -1099,15 +1132,15 @@ def _durability(roots: int, layer: int, stem: Path, title: str,
             return {"error": str(exc2), "warnings": []}
     for key, suffix, fn, t in (
             ("chart", "-recoverability.png", chart_png,
-             f"{title} — recoverability (RS03 roots {roots})"),
+             _("{title} — recoverability (RS03 roots {roots})").format(title=title, roots=roots)),
             ("disc_map", "-disc-map.png", disc_map,
-             f"{title} — durability map (RS03 roots {roots})")):
+             _("{title} — durability map (RS03 roots {roots})").format(title=title, roots=roots))):
         png = stem.with_name(stem.name + suffix)
         try:
             if fn(d, png, t):
                 d[key] = png.name
         except Exception as exc:
-            jlog(f"durability {key} could not be written: {exc}")
+            jlog(_("durability {what} could not be written: {error}").format(what=key, error=exc))
     return d
 
 
@@ -1116,68 +1149,101 @@ def _durability_sources() -> list[dict]:
     return SOURCES
 
 
-def _write_production_record(work: Path, t: dict) -> None:
-    """Production record to attach to the report: JSON (machine) + TXT (human)."""
+VERIFY_ON = N_("source read twice (read 1: {modes}; read 2 during compression), the "
+               "{hash} hashes of both reads match part by part; every ZIP was extracted "
+               "and its content compared with the source (round trip)")
+VERIFY_OFF = N_("OFF — no hashes computed during compression (byte coverage only)")
+
+
+def verification_text(verified: bool, source_info: list[dict], translate: bool = True) -> str:
+    """How the compression was verified, as one sentence (English when stored in a
+    record, the interface language when shown)."""
+    tr_ = _ if translate else (lambda x: x)
+    if not verified:
+        return tr_(VERIFY_OFF)
+    modes = "; ".join(sorted({tr_(k.get("read_mode", "-")) for k in source_info}))
+    return tr_(VERIFY_ON).format(modes=modes, hash=HASH_NAME)
+
+
+def _write_production_record(work: Path, t: dict, record: dict | None = None) -> None:
+    """Production record to attach to the report: JSON (machine, English) + TXT (human,
+    in the interface language)."""
     import json
 
     (work / "production_record.json").write_text(
         json.dumps(t, indent=2, ensure_ascii=False), encoding="utf-8")
     L = [
-        "BDPACK PRODUCTION RECORD",
+        _("BDPACK PRODUCTION RECORD"),
         "=" * 60,
-        f"Tool          : {t['tool']}",
-        f"Case / label  : {t['case']}",
-        f"Operator      : {t['operator'] or '-'}",
-        f"Started       : {t['started']}",
-        f"Finished      : {t['finished_at']}  ({t['duration_s'] / 60:.1f} min)",
+        _("Tool          : {v}").format(v=t["tool"]),
+        _("Case / label  : {v}").format(v=t["case"]),
+        _("Operator      : {v}").format(v=t["operator"] or "-"),
+        _("Started       : {v}").format(v=t["started"]),
+        _("Finished      : {v}  ({minutes} min)").format(v=t["finished_at"],
+                                                       minutes=_num(t["duration_s"] / 60, 1)),
         "",
-        "TOOLS USED",
+        _("TOOLS USED"),
     ]
     for k, v in t["tools"].items():
         L.append(f"  {k:10}: {v.get('version', '-')}")
         a, h = hash_key(v)
         L.append(f"  {'':10}  {v.get('path', '-')}  {hash_name(a)} {h or '-'}")
-    L += ["", "SOURCE FILES"]
+    L += ["", _("SOURCE FILES")]
     for s in t["sources"]:
         L.append(f"  {s['path']}")
-        L.append(f"    {s['size']:,} bytes · modified {s['modified']}")
+        L.append(_("    {size} bytes · modified {modified}").format(size=_num(s["size"]),
+                                                                     modified=s["modified"]))
         a, h = hash_key(s)
-        L.append(f"    {hash_name(a)} {h or 'not computed (verification off)'}"
-                 + (f" · read 1 {s['read_mode']}" if s.get("read_mode") else ""))
-    L += ["", "PARTS (name · disc · range · raw and zip hash)"]
+        L.append(f"    {hash_name(a)} {h or _('not computed (verification off)')}"
+                 + (_(" · read 1 {mode}").format(mode=_(s["read_mode"])) if s.get("read_mode")
+                    else ""))
+    L += ["", _("PARTS (name · disc · range · raw and zip hash)")]
     for s in t["parts"]:
         for p in s["parts"]:
-            L.append(f"  {p['name']}  disc {p['disc']}  {p['offset']:,}+{p['length']:,}")
+            L.append(_("  {name}  disc {disc}  {offset}+{length}").format(
+                name=p["name"], disc=p["disc"], offset=_num(p["offset"]), length=_num(p["length"])))
             a, h = hash_key(p, "raw_")
             if h:
-                L.append(f"    {hash_name(a)} raw {h}  zip {hash_key(p, 'zip_')[1] or '-'}")
-    L += ["", "DISCS"]
+                L.append(_("    {alg} raw {raw}  zip {zip}").format(
+                    alg=hash_name(a), raw=h, zip=hash_key(p, "zip_")[1] or "-"))
+    L += ["", _("DISCS")]
     for d in t["discs"]:
-        L.append(f"  Disc {d['disc']}/{d['disc_total']}: {Path(d['path']).name}  "
-                 f"{d['ecc']['bytes']:,} bytes · RS03 roots {d['ecc']['roots']}")
+        L.append(_("  Disc {disc}/{total}: {name}  {bytes} bytes · RS03 roots {roots}").format(
+            disc=d["disc"], total=d["disc_total"], name=Path(d["path"]).name,
+            bytes=_num(d["ecc"]["bytes"]), roots=d["ecc"]["roots"]))
         a, h = hash_key(d)
         ia, ih = hash_key(d["iso"])
-        L.append(f"    image {hash_name(a)} {h}")
-        L.append(f"    ISO   {hash_name(ia)} {ih} ({d['iso']['sectors']:,} sectors)")
-    L += ["", "DURABILITY (per disc; which damage can be repaired)"]
+        L.append(_("    image {alg} {digest}").format(alg=hash_name(a), digest=h))
+        L.append(_("    ISO   {alg} {digest} ({sectors} sectors)").format(
+            alg=hash_name(ia), digest=ih, sectors=_num(d["iso"]["sectors"])))
+    L += ["", _("DURABILITY (per disc; which damage can be repaired)")]
     from .durability import report_lines
     for d in t["discs"]:
         dy = d.get("durability") or {}
-        L.append(f"  Disc {d['disc']}/{d['disc_total']}: {Path(d['path']).name}")
+        L.append(_("  Disc {disc}/{total}: {name}").format(
+            disc=d["disc"], total=d["disc_total"], name=Path(d["path"]).name))
         if "exact" in dy:
             L += report_lines(dy)
             if dy.get("model_error"):
-                L.append(f"    Model could not be computed: {dy['model_error']}")
+                L.append(_("    Model could not be computed: {error}").format(
+                    error=dy["model_error"]))
             if dy.get("chart"):
-                L.append(f"    Recoverability chart: {dy['chart']}")
+                L.append(_("    Recoverability chart: {name}").format(name=dy["chart"]))
             if dy.get("disc_map"):
-                L.append(f"    Disc map            : {dy['disc_map']}")
+                L.append(_("    Disc map            : {name}").format(name=dy["disc_map"]))
         else:
-            L.append(f"    could not be computed: {dy.get('error', 'no record')}")
+            L.append(_("    could not be computed: {error}").format(
+                error=dy.get("error", _("no record"))))
     if any("exact" in (d.get("durability") or {}) for d in t["discs"]):
         from .durability import sources_lines
-        L += ["", "SOURCES (durability calculations)"] + sources_lines()
-    L += ["", "VERIFICATION", f"  {t['verification']}", ""]
+        L += ["", _("SOURCES (durability calculations)")] + sources_lines()
+    if record is not None and "verified" in record:
+        comp = verification_text(bool(record["verified"]), record.get("source_info", []))
+    else:                                        # older record: its stored sentence
+        comp = record.get("verification", "-") if record else "-"
+    verification = _("Compression: {compression}. The {hash} hash of every image is in its "
+                     ".{ext} file.").format(compression=comp, hash=HASH_NAME, ext=HASH_ALG)
+    L += ["", _("VERIFICATION"), f"  {verification}", ""]
     (work / "production_record.txt").write_text("\r\n".join(L), encoding="utf-8-sig")
 
 
@@ -1189,10 +1255,10 @@ def build_and_burn(sources, workdir, budget, medium_sectors, device: str,
 
     result = build_disc(sources, workdir, budget, medium_sectors, cb=cb, **kw)
     _emit(cb, Progress(kw.get("disc", 1), kw.get("disc_total", 1), "burn", 0.0,
-                       f"burning {device}"))
+                       _("burning {device}").format(device=device)))
     write_image(device, result["path"], allow_rewritable=allow_rewritable)
     _emit(cb, Progress(kw.get("disc", 1), kw.get("disc_total", 1), "burn", 1.0,
-                       "burn done"))
+                       _("burn done")))
     ok, msg = verify_disc(device, result["path"], Path(workdir) / "verify")
     _emit(cb, Progress(kw.get("disc", 1), kw.get("disc_total", 1), "verify",
                        1.0 if ok else 0.0, msg))

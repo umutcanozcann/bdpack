@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .tools import new_hash, resolve, run, winpath
+from .i18n import _
 
 MIB = 1024 * 1024
 
@@ -51,7 +52,7 @@ def make_zip(sources: list[str | Path], out: str | Path, method: str = "lzma",
     Splitting avoids the 4 GiB file-size limit of ISO9660/Joliet.
     """
     if method not in METHODS:
-        raise ValueError(f"unknown method: {method}")
+        raise ValueError(_("unknown method: {method}").format(method=method))
     out = Path(out)
     for old in [out, *out.parent.glob(out.name + ".*")]:
         old.unlink(missing_ok=True)

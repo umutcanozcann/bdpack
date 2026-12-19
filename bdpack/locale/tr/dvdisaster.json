@@ -1,0 +1,8 @@
+{
+ "ECC header not found": "ECC başlığı bulunamadı",
+ "data size in header does not match: {found} != {expected}": "başlıktaki veri boyutu uyuşmuyor: {found} != {expected}",
+ "image size does not match: {found} != {expected}": "imaj boyutu uyuşmuyor: {found} != {expected}",
+ "layer size does not match: {found} != {expected}": "katman boyutu uyuşmuyor: {found} != {expected}",
+ "roots < 8 ({roots})": "roots < 8 ({roots})",
+ "unexpected codec: {codec}": "beklenmeyen kodlama: {codec}"
+}

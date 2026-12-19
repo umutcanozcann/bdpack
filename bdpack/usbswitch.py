@@ -20,6 +20,7 @@ import subprocess
 import sys
 import uuid
 
+from .i18n import _
 from .winusb import GUID, SP_DEVINFO_DATA, INVALID
 
 _setup = ctypes.WinDLL("setupapi", use_last_error=True)
@@ -86,13 +87,15 @@ _setup.SetupDiSetDeviceRegistryPropertyW.argtypes = [
 def _open(instance: str):
     hdev = _setup.SetupDiCreateDeviceInfoList(None, None)
     if not hdev or hdev == INVALID:
-        raise RuntimeError(f"SetupDiCreateDeviceInfoList failed ({ctypes.get_last_error()})")
+        raise RuntimeError(_("{api} failed ({code})").format(
+            api="SetupDiCreateDeviceInfoList", code=ctypes.get_last_error()))
     info = SP_DEVINFO_DATA()
     info.cbSize = ctypes.sizeof(info)
     if not _setup.SetupDiOpenDeviceInfoW(hdev, instance, None, 0, ctypes.byref(info)):
         err = ctypes.get_last_error()
         _setup.SetupDiDestroyDeviceInfoList(hdev)
-        raise RuntimeError(f"device {instance} not found ({err})")
+        raise RuntimeError(_("device {device} not found ({code})").format(
+            device=instance, code=err))
     return hdev, info
 
 
@@ -120,7 +123,8 @@ def to_winusb(instance: str) -> str:
     """
     inf = os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "INF", "winusb.inf")
     if not os.path.exists(inf):
-        raise RuntimeError(f"{inf} not found — this Windows has no inbox WinUSB")
+        raise RuntimeError(_("{inf} not found — this Windows has no inbox WinUSB").format(
+            inf=inf))
     hdev, info = _open(instance)
     old_class = _class_guid(hdev, info)
     usbdevice = "{" + str(GUID_DEVCLASS_USBDEVICE).upper() + "}"
@@ -128,8 +132,9 @@ def to_winusb(instance: str) -> str:
     try:
         if old_class.upper() != usbdevice:
             if not _set_class(hdev, info, usbdevice):
-                raise RuntimeError(f"could not set the device class ({ctypes.get_last_error()}) "
-                                   "— administrator rights are required")
+                raise RuntimeError(_("could not set the device class ({code}) — "
+                                     "administrator rights are required").format(
+                    code=ctypes.get_last_error()))
             changed = True
             _setup.SetupDiDestroyDeviceInfoList(hdev)
             hdev, info = _open(instance)              # re-open: the set now carries USBDevice
@@ -141,9 +146,11 @@ def to_winusb(instance: str) -> str:
         params.DriverPath = inf
         if not _setup.SetupDiSetDeviceInstallParamsW(hdev, ctypes.byref(info),
                                                      ctypes.byref(params)):
-            raise RuntimeError(f"SetupDiSetDeviceInstallParams failed ({ctypes.get_last_error()})")
+            raise RuntimeError(_("{api} failed ({code})").format(
+                api="SetupDiSetDeviceInstallParams", code=ctypes.get_last_error()))
         if not _setup.SetupDiBuildDriverInfoList(hdev, ctypes.byref(info), SPDIT_CLASSDRIVER):
-            raise RuntimeError(f"SetupDiBuildDriverInfoList failed ({ctypes.get_last_error()})")
+            raise RuntimeError(_("{api} failed ({code})").format(
+                api="SetupDiBuildDriverInfoList", code=ctypes.get_last_error()))
         drv = SP_DRVINFO_DATA_V2_W()
         drv.cbSize = ctypes.sizeof(drv)
         found = None
@@ -155,15 +162,17 @@ def to_winusb(instance: str) -> str:
                 break
             i += 1
         if found is None:
-            raise RuntimeError("the WinUsb Device model was not found in winusb.inf")
+            raise RuntimeError(_("the WinUsb Device model was not found in winusb.inf"))
         if not _setup.SetupDiSetSelectedDriverW(hdev, ctypes.byref(info), ctypes.byref(found)):
-            raise RuntimeError(f"SetupDiSetSelectedDriver failed ({ctypes.get_last_error()})")
+            raise RuntimeError(_("{api} failed ({code})").format(
+                api="SetupDiSetSelectedDriver", code=ctypes.get_last_error()))
         reboot = wt.BOOL(0)
         if not _newdev.DiInstallDevice(None, hdev, ctypes.byref(info), ctypes.byref(found), 0,
                                        ctypes.byref(reboot)):
-            raise RuntimeError(f"DiInstallDevice failed ({ctypes.get_last_error()})")
+            raise RuntimeError(_("{api} failed ({code})").format(
+                api="DiInstallDevice", code=ctypes.get_last_error()))
         changed = False                               # success: keep the new class
-        return "bound to WinUSB" + (" (Windows asks for a restart)" if reboot.value else "")
+        return _("bound to WinUSB") + (_(" (Windows asks for a restart)") if reboot.value else "")
     finally:
         if changed and old_class:
             _set_class(hdev, info, old_class)        # undo on failure
@@ -175,8 +184,10 @@ def to_windows(instance: str) -> str:
     r1 = subprocess.run(["pnputil", "/remove-device", instance], capture_output=True, text=True)
     r2 = subprocess.run(["pnputil", "/scan-devices"], capture_output=True, text=True)
     if r1.returncode != 0:
-        raise RuntimeError("pnputil /remove-device failed: " + (r1.stdout + r1.stderr).strip())
-    return "given back to Windows (" + " ".join((r2.stdout or "").split())[:80] + ")"
+        raise RuntimeError(_("pnputil /remove-device failed: {output}").format(
+            output=(r1.stdout + r1.stderr).strip()))
+    return _("given back to Windows ({output})").format(
+        output=" ".join((r2.stdout or "").split())[:80])
 
 
 def run_elevated(action: str, instance: str, wait_s: float = 120.0) -> tuple[bool, str]:
@@ -214,14 +225,14 @@ def run_elevated(action: str, instance: str, wait_s: float = 120.0) -> tuple[boo
     sei.lpDirectory = pkg
     sei.nShow = 0
     if not ctypes.windll.shell32.ShellExecuteExW(ctypes.byref(sei)):
-        return False, "the administrator prompt was declined or could not be shown"
+        return False, _("the administrator prompt was declined or could not be shown")
     ctypes.windll.kernel32.WaitForSingleObject(sei.hProcess, int(wait_s * 1000))
     ctypes.windll.kernel32.CloseHandle(sei.hProcess)
     t0 = time.time()
     while not os.path.exists(out) and time.time() - t0 < 5:
         time.sleep(0.2)
     if not os.path.exists(out):
-        return False, "no result from the elevated helper"
+        return False, _("no result from the elevated helper")
     text = open(out, encoding="utf-8").read().strip()
     os.remove(out)
     return text.startswith("OK"), text[3:] if text.startswith("OK") else text

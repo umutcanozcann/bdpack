@@ -19,6 +19,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
+from .i18n import _
+from .tools import Aborted
+
 SECTOR = 2048
 
 
@@ -53,7 +56,8 @@ class IsoImage:
             elif t == 255:
                 break
         if root is None:
-            raise ValueError(f"{self.path.name}: no ISO 9660 volume descriptor")
+            raise ValueError(_("{name}: no ISO 9660 volume descriptor").format(
+                name=self.path.name))
         ext, size = struct.unpack("<I", root[2:6])[0], struct.unpack("<I", root[10:14])[0]
         self._read_dir(ext, size, joliet)
 
@@ -195,14 +199,14 @@ def restore(images: list[str | Path], target: str | Path,
     sources = manifest["sources"]
     need = {p["disc"] for s in sources for p in s["parts"]}
     if set(need) - set(by_disc):
-        raise RuntimeError(f"disc image(s) missing: {sorted(set(need) - set(by_disc))} "
-                           f"of {n_discs}")
+        raise RuntimeError(_("disc image(s) missing: {which} of {n}").format(
+            which=sorted(set(need) - set(by_disc)), n=n_discs))
     total = sum(s["size"] for s in sources) or 1
     done = 0
     results: list[Result] = []
-    say(f"restore started · {len(sources)} source file(s) · discs "
-        f"{', '.join(str(i) for i in sorted(by_disc))} of {n_discs}"
-        + (f" (not needed: {missing})" if missing else ""), 0.0)
+    say(_("restore started · {n} source file(s) · discs {discs} of {total}").format(
+        n=len(sources), discs=", ".join(str(i) for i in sorted(by_disc)), total=n_discs)
+        + (_(" (not needed: {missing})").format(missing=missing) if missing else ""), 0.0)
     for s in sources:
         alg, want = _digest(s)
         out = target / s["name"]
@@ -213,7 +217,7 @@ def restore(images: list[str | Path], target: str | Path,
             fo.truncate(s["size"])
             for p in sorted(s["parts"], key=lambda x: x["offset"]):
                 if stop is not None and stop.is_set():
-                    raise RuntimeError("restore cancelled")
+                    raise Aborted(_("restore cancelled"))
                 iso = by_disc[p["disc"]]
                 palg, pwant = _digest(p, "raw_")
                 ph = hashlib.new(palg or "sha1")
@@ -233,14 +237,18 @@ def restore(images: list[str | Path], target: str | Path,
                             done += len(b)
                             say_frac = done / total
                             if cb:
-                                cb(f"{s['name']} · {p['name']} (disc {p['disc']})", say_frac)
+                                cb(_("{file} · {part} (disc {disc})").format(
+                                    file=s["name"], part=p["name"], disc=p["disc"]), say_frac)
                 if got != p["length"]:
-                    raise RuntimeError(f"{p['name']}: {got:,} bytes, expected {p['length']:,}")
+                    raise RuntimeError(_("{part}: {got:,} bytes, expected {want:,}").format(
+                        part=p["name"], got=got, want=p["length"]))
                 if pwant and ph.hexdigest() != pwant:
-                    raise RuntimeError(f"{p['name']}: {palg.upper()} MISMATCH "
-                                       f"({ph.hexdigest()} ≠ {pwant})")
-                say(f"  {p['name']} disc {p['disc']} → offset {p['offset']:,} · "
-                    + (f"{palg.upper()} OK" if pwant else "no part hash in manifest"),
+                    raise RuntimeError(_("{part}: {alg} MISMATCH ({got} ≠ {want})").format(
+                        part=p["name"], alg=palg.upper(), got=ph.hexdigest(), want=pwant))
+                say(_("  {part} disc {disc} → offset {offset:,} · ").format(
+                    part=p["name"], disc=p["disc"], offset=p["offset"])
+                    + (_("{alg} OK").format(alg=palg.upper()) if pwant
+                       else _("no part hash in manifest")),
                     done / total)
         actual = whole.hexdigest()
         ok = (not want) or actual == want
@@ -252,23 +260,24 @@ def restore(images: list[str | Path], target: str | Path,
                         same.update(b)
                 if same.hexdigest() == actual:
                     partial.unlink()
-                    note = "identical file already present"
+                    note = _("identical file already present")
                 else:
-                    note = "a different file with this name exists; kept as .partial"
+                    note = _("a different file with this name exists; kept as .partial")
                     out = partial
             else:
                 partial.replace(out)
         else:
             out = partial
-            note = "whole-file hash MISMATCH; kept as .partial"
+            note = _("whole-file hash MISMATCH; kept as .partial")
         if not want:
-            note = (note + "; " if note else "") +                 "NOT VERIFIED — the manifest has no hash (compression verification was off)"
+            note = (note + "; " if note else "") +                 _("NOT VERIFIED — the manifest has no hash (compression verification was off)")
         results.append(Result(s["name"], s["size"], alg.upper(), want, actual, ok, str(out), note))
-        say(f"{s['name']}: " + (f"{alg.upper()} {'OK' if ok else 'MISMATCH'} " if want else "")
+        say(f"{s['name']}: " + ((_("{alg} OK ") if ok else _("{alg} MISMATCH ")).format(
+            alg=alg.upper()) if want else "")
             + actual
             + (f" ({note})" if note else ""), done / total)
     for iso in isos:
         iso.close()
-    say("restore finished", 1.0)
+    say(_("restore finished"), 1.0)
     log.close()
     return results

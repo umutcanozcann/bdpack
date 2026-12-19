@@ -4,6 +4,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
+from .i18n import _
+
 from .tools import msyspath, resolve, run
 
 SECTOR = 2048
@@ -37,6 +39,7 @@ def make_iso(files: list[str | Path], out: str | Path, volume_label: str,
     sectors = (size + SECTOR - 1) // SECTOR
     if max_bytes is not None and size > max_bytes:
         out.unlink(missing_ok=True)
-        raise BudgetExceeded(
-            f"ISO exceeds budget: {size:,} > {max_bytes:,} bytes ({sectors:,} sectors)")
+        raise BudgetExceeded(_("ISO exceeds budget: {size:,} > {limit:,} bytes "
+                                 "({sectors:,} sectors)").format(size=size, limit=max_bytes,
+                                                                 sectors=sectors))
     return IsoResult(path=out, bytes=size, sectors=sectors)

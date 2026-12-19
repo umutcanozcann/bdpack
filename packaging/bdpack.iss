@@ -3,7 +3,7 @@
 ;   python packaging\build.py --edition rescue   →  ISCC /DEdition=rescue packaging\bdpack.iss
 ; Output: packaging\Output\bdpack-<version>-setup.exe / bdpack-rescue-<version>-setup.exe
 
-#define AppVersion "0.3.3"
+#define AppVersion "0.4.0"
 #ifndef Edition
   #define Edition "full"
 #endif
@@ -45,9 +45,12 @@ SolidCompression=yes
 WizardStyle=modern
 InfoBeforeFile=THIRD_PARTY.txt
 CloseApplications=yes
+; the wizard follows the Windows language; the choice is also the program's first language
+ShowLanguageDialog=auto
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
+Name: "turkish"; MessagesFile: "compiler:Languages\Turkish.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
@@ -61,3 +64,20 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopico
 
 [Run]
 Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent
+
+[UninstallDelete]
+Type: files; Name: "{app}\language.txt"
+
+[Code]
+// The program starts in the language chosen for the wizard (it can be changed in the
+// program at any time; that choice is stored per user and wins over this file).
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  Code: String;
+begin
+  if CurStep = ssPostInstall then
+  begin
+    if ActiveLanguage = 'turkish' then Code := 'tr' else Code := 'en';
+    SaveStringToFile(ExpandConstant('{app}\language.txt'), Code, False);
+  end;
+end;
