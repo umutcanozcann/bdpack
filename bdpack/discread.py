@@ -434,7 +434,10 @@ def _roots_from_crc_layer(src, layer: int) -> tuple[int, int] | None:
 # ---------------------------------------------------------------- reader
 @dataclass
 class Stats:
-    phase: str = "starting"
+    phase: str = "starting"         # shown to the user (may be translated)
+    stage: str = "start"            # the same, language-independent: start | pass1 |
+                                    # refine | layers | pass2 | pass3 | done | stopped |
+                                    # refused — code compares this, never `phase`
     pos: int = 0
     total: int = 0
     counts: dict = field(default_factory=dict)
@@ -583,7 +586,7 @@ class Reader:
                 r = self.lay.roots
                 self.st.need_sectors = int(np.clip(self.cnt - r, 0, None).sum())
                 self.st.need_total = int(self.lay.layer * (GF - r))
-        if self.st.phase.startswith("pass 1") and self.st.mbps > 0:
+        if self.st.stage == "pass1" and self.st.mbps > 0:
             left = int(c[UNREAD]) * SECTOR
             self.st.eta_s = left / (self.st.mbps * 1e6)
         else:
@@ -812,7 +815,7 @@ class Reader:
         in lightly scratched areas it stays at one drive block and loses little.
         Skipped sectors are not lost: pass 2 reads them, and stops as soon as every
         ECC block is within roots."""
-        self.st.phase = "pass 1 · sweep"
+        self.st.phase, self.st.stage = "pass 1 · sweep", "pass1"
         self.event("pass 1: sweep at full speed, skipping damaged zones")
         self._speed(0, force=True)
         pos, block, skip, good_run = 0, self.dblock * 2, self.dblock, 0
@@ -916,7 +919,9 @@ class Reader:
         Leapt-over sectors are SKIPPED (not tried): the fill pass reads them later.
         A drive that turns away `refuse_limit` commands in a row without reading
         (cannot focus, not ready) stops the pass; nothing is marked bad for that."""
-        self.st.phase = "pass 1 · leap" if self.leap0 == self._leap0_first else "refine · leap"
+        first = self.leap0 == self._leap0_first
+        self.st.phase = "pass 1 · leap" if first else "refine · leap"
+        self.st.stage = "pass1" if first else "refine"
         d = self.dblock
         self.event(f"pass 1: leap sweep · block {d} · slow ≥ {self.slow_s * 1000:.0f} ms · "
                    f"leap {self.leap0:,} → {self.leap_max:,} sectors")
@@ -1073,7 +1078,7 @@ class Reader:
         no jumps, the losses stay where they are. Stops as soon as dvdisaster can repair
         every block."""
         L, d = self.lay.layer, self.dblock
-        self.st.phase = "layers · cheapest first"
+        self.st.phase, self.st.stage = "layers · cheapest first", "layers"
         self.event(f"layer mode: {len(self.layer_order)} layers in survey order, stop when "
                    f"every ECC block is within roots {self.lay.roots}")
         self._speed(0, force=True)
@@ -1123,7 +1128,7 @@ class Reader:
             self.event("all listed layers read — still NOT repairable")
 
     def pass2(self) -> None:
-        self.st.phase = "pass 2 · fill skipped areas"
+        self.st.phase, self.st.stage = "pass 2 · fill skipped areas", "pass2"
         idx = np.nonzero(self.map == SKIPPED)[0]
         if idx.size == 0:
             return
@@ -1166,7 +1171,7 @@ class Reader:
                 return
 
     def pass3(self) -> None:
-        self.st.phase = "pass 3 · scrape"
+        self.st.phase, self.st.stage = "pass 3 · scrape", "pass3"
         for attempt in range(1, self.max_retries + 1):
             if self.stop.is_set() or self._done_enough():
                 return
@@ -1267,6 +1272,8 @@ class Reader:
                 if self.N * SECTOR < self.fh.seek(0, 2):
                     self.fh.truncate(self.N * SECTOR)   # plain read: trimmed to the data end
                 self._save_map()
+        self.st.stage = ("refused" if self.drive_refused else
+                         "stopped" if self.stop.is_set() else "done")
         self.st.phase = ("drive not reading" if self.drive_refused else
                          "stopped" if self.stop.is_set() else "read finished")
         self._tick(force=True)
