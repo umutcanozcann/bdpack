@@ -1,5 +1,15 @@
 """Shared test setup."""
+import os
+import tempfile
+
 import pytest
+
+# Tests run in English (the source text), never ask GitHub for updates and never
+# touch the user's settings file.
+os.environ["BDPACK_LANG"] = "en"
+os.environ["BDPACK_NO_UPDATE_CHECK"] = "1"
+os.environ["BDPACK_SETTINGS"] = os.path.join(tempfile.mkdtemp(prefix="bdpack_settings_"),
+                                             "settings.json")
 
 
 @pytest.fixture(autouse=True)

@@ -1,0 +1,18 @@
+{
+ "Check for updates at start": "Açılışta güncellemeleri denetle",
+ "Checking…": "Denetleniyor…",
+ "Click to download the installer. You have {old}.": "Kurulum dosyasını indirmek için tıklayın. Sizdeki sürüm {old}.",
+ "Download": "İndir",
+ "GitHub could not be reached, so it is not known whether a newer version exists.\n\n{error}": "GitHub'a ulaşılamadı; daha yeni bir sürüm olup olmadığı bilinmiyor.\n\n{error}",
+ "Interface language": "Arayüz dili",
+ "Look for a newer bdpack release on GitHub": "GitHub'da daha yeni bir bdpack sürümü var mı bak",
+ "Remind me at the next start": "Bir sonraki açılışta hatırlat",
+ "Skip this version": "Bu sürümü atla",
+ "The interface language changes at the next start of bdpack.": "Arayüz dili bdpack'in bir sonraki açılışında değişir.",
+ "The interface language changes when bdpack starts again.\nRestart now?": "Arayüz dili bdpack yeniden açıldığında değişir.\nŞimdi yeniden başlatılsın mı?",
+ "Updates": "Güncellemeler",
+ "What's new": "Yenilikler",
+ "You have the latest version ({version}).": "En son sürümü kullanıyorsunuz ({version}).",
+ "{name} {new} is available": "{name} {new} yayımlandı",
+ "{name} {new} is available — you have {old}.": "{name} {new} yayımlandı — sizdeki sürüm {old}."
+}

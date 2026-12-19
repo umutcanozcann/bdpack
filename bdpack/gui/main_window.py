@@ -28,6 +28,7 @@ from PySide6.QtWidgets import (
 from ..budget import disc_budget
 from ..capacity import MEDIA
 from ..engine import Source
+from ..i18n import LANGS, N_, _, lang, set_lang
 from ..tools import resolve
 from . import theme
 from .widgets import (
@@ -112,6 +113,7 @@ class MainWindow(QMainWindow):
         rl.setContentsMargins(0, 0, 0, 0)
         rl.setSpacing(0)
         rl.addWidget(self._build_top())
+        rl.addWidget(self._build_update_bar())
         self.stack = QStackedWidget()
         for build in (self._build_new, self._build_zip, self._build_plan,
                       self._build_build, self._build_verify, self._build_restore,
@@ -121,6 +123,13 @@ class MainWindow(QMainWindow):
         h.addWidget(right, 1)
         self.setCentralWidget(root)
         self._apply_edition()
+        self.worker_update = None
+        self._tray = None
+        self._update_info = None
+        if not os.environ.get("BDPACK_NO_UPDATE_CHECK"):
+            from .. import settings
+            if settings.get("update_check"):
+                QTimer.singleShot(2500, lambda: self._check_updates(manual=False))
 
     def _apply_edition(self) -> None:
         """Rescue edition: only the menu changes — every page is still built, the other
@@ -191,8 +200,173 @@ class MainWindow(QMainWindow):
         self.side_foot.setObjectName("sideFoot")
         self.side_foot.setWordWrap(True)
         sl.addWidget(self.side_foot)
+        # language and updates
+        from .. import settings
+        foot = QHBoxLayout()
+        foot.setSpacing(6)
+        self.cmb_lang = QComboBox()
+        self.cmb_lang.setObjectName("sideCombo")
+        for code, name in LANGS.items():
+            self.cmb_lang.addItem(name, code)
+        self.cmb_lang.setCurrentIndex(list(LANGS).index(lang()))
+        self.cmb_lang.setToolTip(_("Interface language"))
+        self.cmb_lang.currentIndexChanged.connect(self._language_changed)
+        foot.addWidget(self.cmb_lang, 1)
+        self.btn_update = QPushButton(_("Updates"))
+        self.btn_update.setObjectName("sideButton")
+        self.btn_update.setToolTip(_("Look for a newer bdpack release on GitHub"))
+        self.btn_update.clicked.connect(lambda: self._check_updates(manual=True))
+        foot.addWidget(self.btn_update)
+        sl.addLayout(foot)
+        from PySide6.QtWidgets import QCheckBox
+        self.chk_update_auto = QCheckBox(_("Check for updates at start"))
+        self.chk_update_auto.setObjectName("sideCheck")
+        self.chk_update_auto.setChecked(bool(settings.get("update_check")))
+        self.chk_update_auto.toggled.connect(lambda on: settings.set("update_check", bool(on)))
+        sl.addWidget(self.chk_update_auto)
         QTimer.singleShot(400, self._load_tool_versions)
         return side
+
+    # ================================================================ updates
+    def _build_update_bar(self) -> QWidget:
+        """Shown when GitHub has a newer release: version, what's new, download."""
+        bar = QFrame()
+        bar.setObjectName("updateBar")
+        h = QHBoxLayout(bar)
+        h.setContentsMargins(24, 8, 16, 8)
+        h.setSpacing(10)
+        self.lbl_update = QLabel("")
+        self.lbl_update.setObjectName("updateText")
+        self.lbl_update.setWordWrap(True)
+        h.addWidget(self.lbl_update, 1)
+        self.btn_update_notes = QPushButton(_("What's new"))
+        self.btn_update_dl = QPushButton(_("Download"))
+        self.btn_update_dl.setObjectName("primary")
+        self.btn_update_skip = QPushButton(_("Skip this version"))
+        self.btn_update_close = QPushButton("✕")
+        self.btn_update_close.setFixedWidth(36)
+        self.btn_update_close.setToolTip(_("Remind me at the next start"))
+        for b in (self.btn_update_notes, self.btn_update_dl, self.btn_update_skip,
+                  self.btn_update_close):
+            h.addWidget(b)
+        self.btn_update_notes.clicked.connect(lambda: self._open_url(
+            (self._update_info or {}).get("url", "")))
+        self.btn_update_dl.clicked.connect(self._download_update)
+        self.btn_update_skip.clicked.connect(self._skip_update)
+        self.btn_update_close.clicked.connect(lambda: bar.setVisible(False))
+        bar.setVisible(False)
+        self.update_bar = bar
+        return bar
+
+    def _check_updates(self, manual: bool) -> None:
+        if self.worker_update is not None and self.worker_update.isRunning():
+            return
+        from .workers import UpdateWorker
+        self._update_manual = manual
+        if manual:
+            self.btn_update.setEnabled(False)
+            self.btn_update.setText(_("Checking…"))
+        w = UpdateWorker()
+        w.result.connect(self._on_update_result)
+        w.failed.connect(self._on_update_failed)
+        w.finished.connect(lambda: (self.btn_update.setEnabled(True),
+                                    self.btn_update.setText(_("Updates"))))
+        self.worker_update = w
+        w.start()
+
+    def _on_update_result(self, info) -> None:
+        from .. import __version__, settings
+        manual = getattr(self, "_update_manual", False)
+        if info is None:
+            if manual:
+                QMessageBox.information(self, _("Updates"), _(
+                    "You have the latest version ({version}).").format(version=__version__))
+            return
+        if not manual and settings.get("update_skip") == info["tag"]:
+            return
+        self._update_info = info
+        name = self.edition_info["name"]
+        self.lbl_update.setText(_(
+            "{name} {new} is available — you have {old}.").format(
+            name=name, new=info["version"], old=__version__))
+        self.update_bar.setVisible(True)
+        self._notify_update(info)
+
+    def _on_update_failed(self, msg: str) -> None:
+        if getattr(self, "_update_manual", False):
+            QMessageBox.warning(self, _("Updates"), _(
+                "GitHub could not be reached, so it is not known whether a newer version "
+                "exists.\n\n{error}").format(error=msg))
+
+    def _notify_update(self, info: dict) -> None:
+        """Windows notification (system tray balloon); a click opens the download."""
+        from PySide6.QtWidgets import QSystemTrayIcon
+        if not QSystemTrayIcon.isSystemTrayAvailable():
+            return
+        if self._tray is None:
+            self._tray = QSystemTrayIcon(self.windowIcon(), self)
+            self._tray.setToolTip(self.edition_info["name"])
+            self._tray.messageClicked.connect(self._download_update)
+            self._tray.activated.connect(lambda *_a: (self.showNormal(), self.raise_(),
+                                                      self.activateWindow()))
+        self._tray.show()
+        self._tray.showMessage(
+            _("{name} {new} is available").format(name=self.edition_info["name"],
+                                                   new=info["version"]),
+            _("Click to download the installer. You have {old}.").format(
+                old=__import__("bdpack").__version__),
+            self.windowIcon(), 15000)
+
+    def _download_update(self) -> None:
+        from .. import update
+        if self._update_info:
+            self._open_url(update.installer_url(self._update_info, self.edition))
+
+    def _skip_update(self) -> None:
+        from .. import settings
+        if self._update_info:
+            settings.set("update_skip", self._update_info["tag"])
+        self.update_bar.setVisible(False)
+
+    @staticmethod
+    def _open_url(url: str) -> None:
+        if url:
+            from PySide6.QtCore import QUrl
+            from PySide6.QtGui import QDesktopServices
+            QDesktopServices.openUrl(QUrl(url))
+
+    # ================================================================ language
+    def _language_changed(self, idx: int) -> None:
+        code = self.cmb_lang.itemData(idx)
+        if not code or code == lang():
+            return
+        set_lang(code, save=True)
+        from ..i18n import catalog
+        # the question in the NEW language
+        msg_en = N_("The interface language changes when bdpack starts again.\n"
+                    "Restart now?")
+        msg = catalog("tr").get(msg_en, msg_en) if code == "tr" else msg_en
+        busy = self._busy()
+        if busy:
+            note_en = N_("The interface language changes at the next start of bdpack.")
+            QMessageBox.information(self, LANGS[code],
+                                    catalog("tr").get(note_en, note_en) if code == "tr"
+                                    else note_en)
+            return
+        if QMessageBox.question(self, LANGS[code], msg) == QMessageBox.Yes:
+            self._restart()
+
+    def _restart(self) -> None:
+        import sys
+
+        from PySide6.QtCore import QProcess
+        if getattr(sys, "frozen", False):
+            prog, args, cwd = sys.executable, sys.argv[1:], str(Path(sys.executable).parent)
+        else:
+            prog, args = sys.executable, ["-m", "bdpack.gui", *sys.argv[1:]]
+            cwd = str(Path(__file__).resolve().parents[2])
+        if QProcess.startDetached(prog, args, cwd)[0]:
+            self.close()
 
     def _build_top(self) -> QWidget:
         top = QWidget()
@@ -1489,6 +1663,7 @@ class MainWindow(QMainWindow):
                             parent=self)
         w.stats.connect(self._on_plain_stats)
         w.status.connect(self._on_plain_status)
+        w.hashing.connect(lambda t: self.pr["phase"].setText(t))
         w.layout_ready.connect(lambda pl: self._plain_log(f"{pl[1]} · {pl[0].note}"))
         w.finished_read.connect(self._on_plain_done)
         w.failed.connect(self._on_plain_failed)
@@ -1529,7 +1704,7 @@ class MainWindow(QMainWindow):
         self.pr["bad"].setText(f"{c.get('missing', 0):,} / "
                                f"{c.get('skipped', 0) + c.get('unread', 0):,}")
         self.pr["errors"].setText(f"{st.errors:,}")
-        self.pr["eta"].setText(fmt_eta(st.eta_s) if st.phase.startswith("pass 1") else "—")
+        self.pr["eta"].setText(fmt_eta(st.eta_s) if st.stage == "pass1" else "—")
         self.pb_plain.setValue(int(1000 * min(st.pos, st.total) / max(1, st.total)))
         self.plain_map.set_cursor(st.pos)
         seen = getattr(self, "_plain_seen", 0)
@@ -1538,9 +1713,6 @@ class MainWindow(QMainWindow):
         self._plain_seen = len(st.events)
 
     def _on_plain_status(self, text: str) -> None:
-        if text.startswith("hashing"):
-            self.pr["phase"].setText(text)
-            return
         self._plain_log(text)
 
     def _on_plain_failed(self, msg: str) -> None:
@@ -1805,7 +1977,7 @@ class MainWindow(QMainWindow):
         self.rd["crc"].setText(f"{c.get('CRC error', 0):,}")
         self.rd["repaired"].setText(f"{c.get('repaired', 0):,}")
         self.rd["errors"].setText(f"{st.errors:,}")
-        self.rd["eta"].setText(fmt_eta(st.eta_s) if st.phase.startswith("pass 1") else "—")
+        self.rd["eta"].setText(fmt_eta(st.eta_s) if st.stage == "pass1" else "—")
         done = st.total - c.get("unread", st.total)
         self.pb_read.setValue(int(1000 * done / max(1, st.total)))
         self.recovery_bar.set_values(st.worst_block, st.roots)

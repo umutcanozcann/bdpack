@@ -53,6 +53,15 @@ def stylesheet(dark: bool = False) -> str:  # noqa: ARG001 - fixed light theme
     #brand {{ font-size: 17px; font-weight: 700; color: #ffffff; }}
     #brandSub {{ color: {SIDE_MUTED}; font-size: 10px; letter-spacing: 1.5px; }}
     #sideFoot {{ color: {SIDE_MUTED}; font-size: 10px; }}
+    #side QComboBox#sideCombo {{ background: {NAVY_2}; color: {SIDE_TEXT}; border: 1px solid {NAVY_LINE};
+                                 border-radius: 6px; padding: 3px 24px 3px 8px; font-size: 11px; }}
+    #side QPushButton#sideButton {{ background: {NAVY_2}; color: {SIDE_TEXT};
+                                    border: 1px solid {NAVY_LINE}; border-radius: 6px;
+                                    padding: 4px 8px; font-size: 11px; }}
+    #side QPushButton#sideButton:hover {{ background: rgba(255,255,255,0.08); }}
+    #side QCheckBox#sideCheck {{ color: {SIDE_MUTED}; font-size: 10px; background: transparent; }}
+    #updateBar {{ background: #e8f0fd; border-bottom: 1px solid #c9dafb; }}
+    #updateText {{ color: #1d3f86; font-weight: 600; }}
     #sideSep {{ background: {NAVY_LINE}; max-height: 1px; min-height: 1px; border: none; }}
     #nav {{ border: none; background: transparent; outline: 0; }}
     #nav::item {{ padding: 9px 12px; border-radius: 8px; margin: 2px 0px;

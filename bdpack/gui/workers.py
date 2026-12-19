@@ -384,6 +384,7 @@ class PlainReadWorker(QThread):
 
     stats = Signal(object)
     status = Signal(str)
+    hashing = Signal(str)           # image hash progress (phase line, not the log)
     layout_ready = Signal(object)
     finished_read = Signal(dict)
     failed = Signal(str)
@@ -436,7 +437,7 @@ class PlainReadWorker(QThread):
                     for h in hs.values():
                         h.update(chunk)
                     done += len(chunk)
-                    self.status.emit(f"hashing {100 * done / max(1, size):.0f}%")
+                    self.hashing.emit(f"hashing {100 * done / max(1, size):.0f}%")
             digests = {k: h.hexdigest() for k, h in hs.items()}
             ranges = R.unreadable_ranges(rd.map[:rd.N])
             n_bad = sum(b - a + 1 for a, b in ranges)
@@ -515,3 +516,20 @@ def _image_opens(image: Path) -> dict:
     return {"ok": ok, "entries": entries,
             "text": (f"yes — 7-Zip lists {entries:,} files and folders" if ok else
                      f"NO — 7-Zip cannot open it ({err or f'exit code {r.returncode}'})")}
+
+
+class UpdateWorker(QThread):
+    """Looks for a newer release on GitHub (bdpack.update) without blocking the window.
+    result: the release info (dict) when it is newer than this program, else None."""
+
+    result = Signal(object)
+    failed = Signal(str)
+
+    def run(self) -> None:
+        from .. import __version__, update
+        try:
+            info = update.latest()
+        except Exception as exc:  # noqa: BLE001 (offline, proxy, rate limit …)
+            self.failed.emit(str(exc)[:200])
+            return
+        self.result.emit(info if update.is_newer(info["tag"], __version__) else None)

@@ -67,6 +67,7 @@ def pyinstaller() -> None:
     cmd = [sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--windowed",
            "--name", APP, "--icon", str(ROOT / "assets" / "bdpack.ico"),
            "--add-data", f"{ROOT / 'assets'};assets",
+           "--add-data", f"{ROOT / 'bdpack' / 'locale'};bdpack/locale",
            "--paths", str(ROOT),
            "--collect-submodules", "bdpack",
            "--exclude-module", "tkinter", "--exclude-module", "pytest",
