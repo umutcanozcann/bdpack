@@ -141,11 +141,12 @@ figure from these publications.
 
 ## Credits
 
-Error correction and repair are the work of [dvdisaster](https://github.com/speed47/dvdisaster)
-(© 2004–2017 Carsten Gnoerlich, © 2019–2021 the dvdisaster development team; GPL v3) — without
-it bdpack would not exist. bdpack runs it as a separate program and ships a build with one
-modified source file; the change is published and offered upstream. bdpack is an independent
-project, not affiliated with or endorsed by dvdisaster.
+Error correction is provided by [dvdisaster](https://github.com/speed47/dvdisaster)
+(© 2004–2017 Carsten Gnoerlich, © 2019–2021 the dvdisaster development team), licensed under
+GPL v3. bdpack runs it as a separate program. The bundled dvdisaster is a modified version:
+one source file was changed to add multi-threaded RS03 repair, and the complete modified
+source code is published with every release. bdpack is an independent project and is not
+affiliated with, or endorsed by, the dvdisaster project.
 
 ## Licence
 

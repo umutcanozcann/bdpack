@@ -11,8 +11,7 @@ CORRESPONDING SOURCE
   Every release on https://github.com/umutcanozcann/bdpack/releases carries
   "third-party-sources.zip": the exact source archives of the GPL / LGPL components
   below (7-Zip, xorriso, the MSYS2 runtime and libraries, the dvdisaster build with its
-  change, the libraries of that build, PySide6). Qt itself is too large to attach; see
-  "Python runtime and libraries" for its exact source archive.
+  change, the libraries of that build, PySide6, and Qt: qtbase and qtsvg).
 
 tools\7zip\            7-Zip 22.01 (x64) — 7z.exe, 7z.dll, unmodified
                        Copyright (c) 1999-2022 Igor Pavlov
@@ -56,13 +55,18 @@ the bootloader exception); their licence files are in licenses\python\:
   CPython 3.12 (PSF licence; its LICENSE.txt also covers OpenSSL, libffi, zlib and the
   other libraries built into it), NumPy (BSD-3-Clause and others), Matplotlib (PSF-based,
   with the DejaVu and STIX fonts), Pillow, contourpy, kiwisolver, cycler, pyparsing,
-  packaging, python-dateutil, six. Microsoft Visual C++ runtime DLLs: redistributable
-  files under Microsoft's terms.
+  packaging, python-dateutil, six.
+  Microsoft Visual C++ runtime and Universal CRT DLLs (vcruntime140*.dll, msvcp140*.dll,
+  ucrtbase.dll, api-ms-win-*.dll): unmodified redistributable files of Microsoft,
+  distributed under Microsoft's licence terms.
   PySide6 / shiboken6 6.11.2 and Qt 6.11.2: GNU LGPL v3 (licenses\LGPL-3.0.txt,
   licenses\GPL-3.0.txt). The Qt and PySide6 libraries are separate DLLs/PYDs in
   _internal\ and may be replaced by the user. Modules shipped: Qt Core, Gui, Widgets,
   Network and SVG; no GPL-only Qt module (such as Qt Virtual Keyboard) is included.
   Third-party code inside Qt: https://doc.qt.io/qt-6/licenses-used-in-qt.html
-  Source: PySide6 — pyside-setup-everywhere-src-6.11.2.tar.xz (in third-party-sources.zip;
-  https://download.qt.io/official_releases/QtForPython/pyside6/PySide6-6.11.2-src/);
-  Qt — https://download.qt.io/official_releases/qt/6.11/6.11.2/single/qt-everywhere-src-6.11.2.tar.xz
+  Source (all in third-party-sources.zip):
+    PySide6 — pyside-setup-everywhere-src-6.11.2.tar.xz
+      https://download.qt.io/official_releases/QtForPython/pyside6/PySide6-6.11.2-src/
+    Qt — qtbase-everywhere-src-6.11.2.tar.xz (Core, Gui, Widgets, Network, platform, style,
+      ICO and JPEG plugins), qtsvg-everywhere-src-6.11.2.tar.xz (Svg and its plugins)
+      https://download.qt.io/official_releases/qt/6.11/6.11.2/submodules/

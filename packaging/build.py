@@ -76,8 +76,11 @@ EXCLUDE = ("tkinter", "pytest", "pythonnet", "clr", "clr_loader", "cffi", "pycpa
 # Qt files the program does not use. Qt Virtual Keyboard must never be shipped: it is
 # GPL-only (or commercial), not LGPL. Qt PDF would add PDFium and its notices.
 QT_UNUSED = ("Qt6VirtualKeyboard*", "Qt6Qml*", "Qt6Quick*", "Qt6Pdf*", "Qt6OpenGL*",
-             "opengl32sw.dll", "plugins/platforminputcontexts", "plugins/generic",
-             "plugins/networkinformation", "plugins/tls", "plugins/imageformats/qpdf.dll")
+             "opengl32sw.dll", "translations", "plugins/platforminputcontexts", "plugins/generic",
+             "plugins/networkinformation", "plugins/tls", "plugins/imageformats/qpdf.dll",
+             # from qtimageformats and unused: only SVG, ICO, JPEG (and built-in PNG) stay
+             *(f"plugins/imageformats/q{x}.dll" for x in
+               ("gif", "icns", "tga", "tiff", "wbmp", "webp")))
 # https://doc.qt.io/qt-6/licensing.html — modules available under the GPL v3 only
 QT_GPL_ONLY = ("canvaspainter", "coap", "graphs", "grpc", "httpserver", "lottie", "mqtt",
                "networkauth", "qmlcompiler", "quick3d", "quicktimeline", "virtualkeyboard",
@@ -95,6 +98,14 @@ def prune_qt() -> None:
            and any(m in p.name.lower() for m in QT_GPL_ONLY)]
     if bad:
         raise SystemExit(f"GPL-only Qt modules in the build: {bad}")
+    # the source archives in third-party-sources.zip (qtbase, qtsvg) cover exactly these
+    extra = {p.name for p in qt.glob("Qt6*.dll")} - {
+        f"Qt6{m}.dll" for m in ("Core", "Gui", "Widgets", "Network", "Svg")}
+    extra |= {p.name for p in (qt / "plugins").rglob("*.dll")} - {
+        "qsvgicon.dll", "qsvg.dll", "qico.dll", "qjpeg.dll", "qwindows.dll", "qdirect2d.dll",
+        "qminimal.dll", "qoffscreen.dll", "qmodernwindowsstyle.dll"}
+    if extra:
+        raise SystemExit(f"Qt files without a source archive: {sorted(extra)}")
 
 
 def pyinstaller() -> None:
@@ -141,6 +152,8 @@ def collect_licenses() -> None:
     names = {d for t in tops for d in owners.get(t, [])}
     missing = []
     for name in sorted(names):
+        if name.lower().startswith(("pyside6", "shiboken6")):
+            continue                 # their wheels carry only the commercial licence reference
         dist = md.distribution(name)
         out = dst / "python" / f"{dist.metadata['Name']}-{dist.version}"
         for f in dist.files or []:
@@ -154,6 +167,20 @@ def collect_licenses() -> None:
         if not out.exists():
             missing.append(name)
     print("python packages shipped:", ", ".join(sorted(names)))
+    for name in ("PySide6_Essentials", "shiboken6"):
+        out = dst / "python" / f"{name}-{md.version(name)}"
+        out.mkdir(parents=True)
+        (out / "LICENSE.txt").write_text(
+            f"{name} {md.version(name)} and the Qt libraries it contains\n"
+            "Copyright (C) The Qt Company Ltd. and other contributors.\n\n"
+            "Used and distributed with bdpack, unmodified, under the GNU Lesser General Public\n"
+            "License version 3: licenses\\LGPL-3.0.txt (which supplements licenses\\GPL-3.0.txt).\n"
+            "No commercial Qt licence is used. Source code: see THIRD_PARTY.txt.\n",
+            encoding="utf-8")
+    addons = {Path(str(f)).name.lower() for f in md.distribution("PySide6_Addons").files or []}
+    addons -= {Path(str(f)).name.lower() for f in md.distribution("PySide6_Essentials").files or []}
+    missing += [f"{p.name} (PySide6_Addons)" for p in (DIST / "_internal" / "PySide6").rglob("*")
+                if p.suffix in (".dll", ".pyd") and p.name.lower() in addons]
     # whatever lies in _internal must belong to one of them, to CPython / the MSVC runtime
     # (PSF licence file, Microsoft redistributables) or to bdpack itself
     known = {t for t, ds in owners.items() if set(ds) & names} | {"assets", "bdpack", "base_library",
