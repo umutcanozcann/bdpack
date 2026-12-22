@@ -1431,12 +1431,13 @@ class Device:
     usb_instance: str = ""              # USB\VID_…&PID_…\… when the drive is on USB
 
     def describe(self) -> str:
+        from .mmc import reason_text
         if self.transport == "direct USB":
             where = _("{name} · direct USB").format(name=self.name)
         else:
             where = self.name + (f" ({self.letter})" if self.letter else _(" (no drive letter)"))
         disc = (_("{profile} · {n:,} sectors").format(profile=self.profile, n=self.capacity)
-                if self.ready else self.state)
+                if self.ready else reason_text(self.state))
         return f"{where} · {self.model} · {disc}"
 
 

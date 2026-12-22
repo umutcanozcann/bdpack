@@ -590,14 +590,18 @@ class ScaledImage(QLabel):
 
 
 class Legend(QWidget):
-    """Chart legend: colour box + text."""
+    """Chart legend: colour box + text; wraps to further lines in a narrow window."""
+
+    GAP_X, GAP_Y = 16, 6
 
     def __init__(self, items: list[tuple[str, str]], parent=None):
         super().__init__(parent)
-        h = QHBoxLayout(self)
-        h.setContentsMargins(0, 0, 0, 0)
-        h.setSpacing(16)
+        self.items: list[QWidget] = []
         for color, text in items:
+            item = QWidget(self)
+            h = QHBoxLayout(item)
+            h.setContentsMargins(0, 0, 0, 0)
+            h.setSpacing(8)
             box = QLabel()
             box.setFixedSize(12, 12)
             box.setStyleSheet(f"background:{color}; border-radius:3px;")
@@ -605,7 +609,43 @@ class Legend(QWidget):
             lab = QLabel(_(text))         # translated here: callers pass N_() tables too
             lab.setObjectName("hint")
             h.addWidget(lab)
-        h.addStretch(1)
+            self.items.append(item)
+        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        self.setFixedHeight(18)
+
+    def resizeEvent(self, ev) -> None:  # noqa: N802
+        super().resizeEvent(ev)
+        self._place()
+
+    def showEvent(self, ev) -> None:  # noqa: N802  (the style sheet's font is known now)
+        super().showEvent(ev)
+        self._place()
+
+    def _place(self) -> None:
+        x = y = line = 0
+        for item in self.items:
+            size = item.sizeHint()
+            if x and x + size.width() > self.width():
+                x, y, line = 0, y + line + self.GAP_Y, 0
+            item.setGeometry(x, y, size.width(), size.height())
+            x += size.width() + self.GAP_X
+            line = max(line, size.height())
+        if self.height() != y + line:
+            self.setFixedHeight(y + line)
+
+
+class ToggleLabel(QLabel):
+    """Wrapping text of a check box (QCheckBox itself cannot wrap); a click toggles it."""
+
+    def __init__(self, text: str, check, parent=None):
+        super().__init__(text, parent)
+        self._check = check
+        check.setAccessibleName(text)
+        self.setWordWrap(True)
+
+    def mouseReleaseEvent(self, ev) -> None:  # noqa: N802
+        if ev.button() == Qt.LeftButton and self.rect().contains(ev.position().toPoint()):
+            self._check.click()
 
 
 class RecoveryBar(QWidget):

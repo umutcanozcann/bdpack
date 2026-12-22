@@ -1373,7 +1373,7 @@ class MainWindow(QMainWindow):
         """Read a disc adaptively, show its sectors live, repair with dvdisaster and
         restore the source files from the repaired images of the whole disc set."""
         from PySide6.QtWidgets import QCheckBox, QPlainTextEdit, QProgressBar
-        from .widgets import RecoveryBar, SectorMap
+        from .widgets import RecoveryBar, SectorMap, ToggleLabel
 
         page = QWidget()
         v = QVBoxLayout(page)
@@ -1384,7 +1384,7 @@ class MainWindow(QMainWindow):
         c1, l1 = card(_("Disc drive"))
         row = QHBoxLayout()
         self.cmb_drive = QComboBox()
-        self.cmb_drive.setMinimumWidth(520)
+        self.cmb_drive.setMinimumWidth(240)
         self.cmb_drive.currentIndexChanged.connect(lambda _i: self._refresh_drives())
         b_ref = QPushButton(_("Refresh"))
         b_ref.clicked.connect(self._refresh_drives)
@@ -1400,11 +1400,11 @@ class MainWindow(QMainWindow):
         self.btn_giveback.clicked.connect(lambda: self._usb_switch("windows"))
         self.btn_direct.setVisible(False)
         self.btn_giveback.setVisible(False)
-        row.addWidget(self.cmb_drive)
+        row.addWidget(self.cmb_drive, 3)
         row.addWidget(b_ref)
         row.addWidget(self.btn_direct)
         row.addWidget(self.btn_giveback)
-        row.addWidget(self.lbl_drive, 1)
+        row.addWidget(self.lbl_drive, 2)
         l1.addLayout(row)
         self.in_read_out = QLineEdit()
         self.in_read_out.setPlaceholderText(
@@ -1414,16 +1414,18 @@ class MainWindow(QMainWindow):
                                                           _("Folder for disc images")))
         l1.addLayout(self._row(_("Image folder"), self.in_read_out, b_out))
         opt = QHBoxLayout()
-        self.chk_stop_repairable = QCheckBox(_("Stop reading as soon as dvdisaster can repair "
-                                               "(faster read — but every unread sector must then "
-                                               "be rebuilt by dvdisaster)"))
+        self.chk_stop_repairable = QCheckBox()
+        stop_text = ToggleLabel(_("Stop reading as soon as dvdisaster can repair "
+                                  "(faster read — but every unread sector must then "
+                                  "be rebuilt by dvdisaster)"), self.chk_stop_repairable)
         self.chk_stop_repairable.setChecked(True)       # default: stop when repairable
         self.chk_stop_repairable.toggled.connect(self._need_bar_visible)
         self.spn_retries = QSpinBox()
         self.spn_retries.setRange(0, 20)
         self.spn_retries.setValue(3)
+        opt.setSpacing(4)
         opt.addWidget(self.chk_stop_repairable)
-        opt.addStretch(1)
+        opt.addWidget(stop_text, 1)
         self.lbl_retries = QLabel(_("Retries in the last pass (simulated disc)"))
         opt.addWidget(self.lbl_retries)
         opt.addWidget(self.spn_retries)
@@ -1436,9 +1438,12 @@ class MainWindow(QMainWindow):
         self.spn_threads.setValue(ncpu)
         self.spn_threads.setToolTip(_("Threads dvdisaster uses to repair the image (-x). "
                                       "Fewer threads leave the PC more responsive."))
-        opt.addWidget(QLabel(_("Repair threads (this PC has {n} logical processors)").format(n=ncpu)))
-        opt.addWidget(self.spn_threads)
         l1.addLayout(opt)
+        thr = QHBoxLayout()
+        thr.addWidget(QLabel(_("Repair threads (this PC has {n} logical processors)").format(n=ncpu)))
+        thr.addWidget(self.spn_threads)
+        thr.addStretch(1)
+        l1.addLayout(thr)
         btns = QHBoxLayout()
         self.btn_read = QPushButton(_("Read disc"))
         self.btn_read.setObjectName("primary")
@@ -1472,7 +1477,7 @@ class MainWindow(QMainWindow):
         h2.setSpacing(18)
         left = QVBoxLayout()
         self.sector_map = SectorMap()
-        self.sector_map.setMinimumSize(420, 420)
+        self.sector_map.setMinimumSize(320, 420)
         left.addWidget(self.sector_map, 1)
         left.addWidget(Legend(SectorMap.LEGEND))
         h2.addLayout(left, 3)
@@ -1608,16 +1613,16 @@ class MainWindow(QMainWindow):
         c1, l1 = card(_("Disc drive"))
         row = QHBoxLayout()
         self.cmb_pdrive = QComboBox()
-        self.cmb_pdrive.setMinimumWidth(520)
+        self.cmb_pdrive.setMinimumWidth(240)
         self.cmb_pdrive.currentIndexChanged.connect(lambda _i: self._refresh_pdrives())
         b_ref = QPushButton(_("Refresh"))
         b_ref.clicked.connect(self._refresh_pdrives)
         self.lbl_pdrive = QLabel("—")
         self.lbl_pdrive.setObjectName("hint")
         self.lbl_pdrive.setWordWrap(True)
-        row.addWidget(self.cmb_pdrive)
+        row.addWidget(self.cmb_pdrive, 3)
         row.addWidget(b_ref)
-        row.addWidget(self.lbl_pdrive, 1)
+        row.addWidget(self.lbl_pdrive, 2)
         l1.addLayout(row)
         self.in_plain_out = QLineEdit()
         self.in_plain_out.setPlaceholderText(
@@ -1666,7 +1671,7 @@ class MainWindow(QMainWindow):
         h2.setSpacing(18)
         left = QVBoxLayout()
         self.plain_map = SectorMap()
-        self.plain_map.setMinimumSize(420, 420)
+        self.plain_map.setMinimumSize(320, 420)
         left.addWidget(self.plain_map, 1)
         left.addWidget(Legend([("#3bb273", pgettext("report", "Read")), ("#d64541", _("Unreadable")),
                                ("#e2e6ee", _("Not read yet / leapt over / after the data end"))]))

@@ -438,3 +438,38 @@ def test_rescue_edition_only_shows_restore_and_read(app, monkeypatch):
     monkeypatch.setenv("BDPACK_EDITION", "full")
     w2 = MainWindow()
     assert all(not w2.nav.item(i).isHidden() for i in range(w2.nav.count()))
+
+
+@pytest.mark.parametrize("language", ["en", "tr"])
+def test_no_page_is_wider_than_the_window(language, tmp_path, monkeypatch):
+    """No horizontal scroll bar at the default size nor in the smallest window."""
+    from PySide6.QtWidgets import QApplication, QScrollArea
+
+    from bdpack import i18n
+    from bdpack.gui import theme
+    from bdpack.gui.main_window import MainWindow
+    monkeypatch.setenv("BDPACK_SETTINGS", str(tmp_path / "s.json"))
+    monkeypatch.setattr(i18n, "_lang", language)
+    app = QApplication.instance() or QApplication([])
+    before = app.styleSheet()
+    theme.apply(app)
+    w = MainWindow()
+    try:
+        w.show()
+        wide = []
+        for size in ((1280, 860), (900, 640)):
+            w.resize(*size)
+            for i in range(w.nav.count()):
+                w.nav.setCurrentRow(i)
+                for _n in range(4):
+                    app.processEvents()
+                page = w.stack.currentWidget()
+                for area in [page, *page.findChildren(QScrollArea)]:
+                    if isinstance(area, QScrollArea) and area.horizontalScrollBar().maximum():
+                        wide.append((size, w.title.text(), area.horizontalScrollBar().maximum()))
+        assert not wide
+    finally:
+        w._drive_timer.stop()
+        w.close()
+        w.deleteLater()
+        app.setStyleSheet(before)

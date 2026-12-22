@@ -143,7 +143,10 @@ def stylesheet(dark: bool = False) -> str:  # noqa: ARG001 - fixed light theme
                             letter-spacing: 0.4px; }}
     QScrollBar:vertical {{ background: transparent; width: 10px; margin: 2px; }}
     QScrollBar::handle:vertical {{ background: #cdd4df; border-radius: 4px; min-height: 30px; }}
-    QScrollBar::add-line, QScrollBar::sub-line {{ height: 0; }}
+    QScrollBar:horizontal {{ background: transparent; height: 10px; margin: 2px; }}
+    QScrollBar::handle:horizontal {{ background: #cdd4df; border-radius: 3px; min-width: 30px; }}
+    QScrollBar::add-line, QScrollBar::sub-line {{ width: 0; height: 0; }}
+    QScrollBar::add-page, QScrollBar::sub-page {{ background: transparent; }}
 
     /* ---- progress ---- */
     QProgressBar {{ border: none; border-radius: 4px; background: #e8ecf3;
