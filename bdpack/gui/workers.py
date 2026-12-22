@@ -165,8 +165,9 @@ class DiscsWorker(QThread):
     cancelled = Signal()
     failed = Signal(str)
 
-    def __init__(self, record, workdir, medium, groups, *, min_roots=24, parent=None):
+    def __init__(self, record, workdir, medium, groups, *, min_roots=24, parity=0, parent=None):
         super().__init__(parent)
+        self.parity = parity
         self.record, self.workdir, self.medium = record, str(workdir), medium
         self.groups, self.min_roots = groups, min_roots
 
@@ -175,7 +176,8 @@ class DiscsWorker(QThread):
 
         try:
             res = build_discs(self.record, self.workdir, self.medium, self.groups,
-                              min_roots=self.min_roots, cb=self.progress.emit)
+                              min_roots=self.min_roots, parity=self.parity,
+                              cb=self.progress.emit)
             self.finished_ok.emit(res)
         except Exception as exc:  # noqa: BLE001
             if is_cancel(exc):
@@ -337,11 +339,20 @@ class DiscReadWorker(QThread):
                 iso = IsoImage(image)
                 m = read_manifest(iso)
                 iso.close()
-                i, n = disc_of(m)
-                info.update(disc=i, discs=n, case=m.get("case", ""),
+                from ..parity import parity_of
+                par = parity_of(m)
+                info.update(case=m.get("case", ""),
                             sources=[s["name"] for s in m.get("sources", [])])
+                if par:
+                    k, n_par = par
+                    info.update(parity=k, parity_count=n_par, discs=int(m["disc_count"]))
+                    stem = f"parity{k:02d}of{n_par:02d}"
+                else:
+                    i, n = disc_of(m)
+                    info.update(disc=i, discs=n, parity_count=int(m.get("parity_count") or 0))
+                    stem = f"disc{i:02d}of{n:02d}"
                 if kind != "image":
-                    final = self.out_dir / f"disc{i:02d}of{n:02d}_{m.get('case', 'disc')}.iso"
+                    final = self.out_dir / f"{stem}_{m.get('case', 'disc')}.iso"
                     if final.exists():
                         final = final.with_name(final.stem + f"_{time.strftime('%H%M%S')}.iso")
                     image.replace(final)
@@ -376,6 +387,44 @@ class RestoreWorker(QThread):
             res = restore(self.images, self.target, cb=self.progress.emit, stop=self.stop_event)
             self.finished_restore.emit(res)
         except Exception as exc:  # noqa: BLE001
+            traceback.print_exc()
+            self.failed.emit(str(exc))
+
+
+class RebuildWorker(QThread):
+    """Rebuilds the missing data discs of a set from the parity discs (bdpack.parity)."""
+
+    progress = Signal(float, float, object)     # fraction, bytes/s, seconds left (None: unknown)
+    finished_ok = Signal(object)                # {disc: path} (Signal(dict) drops int keys)
+    cancelled = Signal()
+    failed = Signal(str)
+
+    def __init__(self, data: dict, parity: dict, out_dir: str | Path, parent=None):
+        super().__init__(parent)
+        import threading
+        self.data, self.parity, self.out_dir = dict(data), dict(parity), Path(out_dir)
+        self.stop_event = threading.Event()
+
+    def stop(self) -> None:
+        self.stop_event.set()
+
+    def run(self) -> None:
+        import time
+
+        from ..parity import rebuild
+        t0 = time.monotonic()
+
+        def cb(done: int, total: int) -> None:
+            el = max(time.monotonic() - t0, 1e-6)
+            f = done / max(1, total)
+            self.progress.emit(f, done / el, el * (1 - f) / f if f >= 0.01 else None)
+        try:
+            self.finished_ok.emit(rebuild(self.data, self.parity, self.out_dir, cb=cb,
+                                          stop=self.stop_event.is_set))
+        except Exception as exc:  # noqa: BLE001
+            if self.stop_event.is_set():
+                self.cancelled.emit()
+                return
             traceback.print_exc()
             self.failed.emit(str(exc))
 

@@ -1,0 +1,12 @@
+{
+ "no parity disc has been read": "hiç parity diski okunmadı",
+ "the parity discs belong to different disc sets": "parity diskleri farklı disk setlerine ait",
+ "this parity disc uses an unknown code; update bdpack": "bu parity diski bilinmeyen bir kod kullanıyor; bdpack'i güncelleyin",
+ "parity: unsupported disc count ({n} + {m})": "parity: desteklenmeyen disk sayısı ({n} + {m})",
+ "{lost} discs are missing but only {have} parity disc(s) were read — read {more} more disc(s) of the set": "{lost} disk eksik ama yalnız {have} parity diski okundu — setten {more} disk daha okuyun",
+ "{name}: the file ends too early": "{name}: dosya beklenenden erken bitiyor",
+ "{name}: the content does not match the hash recorded for it ({got} ≠ {want}) — repair this image with dvdisaster first": "{name}: içerik kayıtlı özetle eşleşmiyor ({got} ≠ {want}) — önce bu imajı dvdisaster ile onarın",
+ "disc {i}": "disk {i}",
+ "parity disc {k}": "parity diski {k}",
+ "disc {i}: the rebuilt image does not match its recorded hash ({got} ≠ {want}); kept as {name}": "disk {i}: yeniden oluşturulan imaj kayıtlı özetle eşleşmiyor ({got} ≠ {want}); {name} adıyla bırakıldı"
+}

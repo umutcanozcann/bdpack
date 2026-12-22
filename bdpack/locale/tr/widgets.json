@@ -46,5 +46,6 @@
  "{h} h {m:02d} min": "{h} sa {m:02d} dk",
  "{m} min": "{m} dk",
  "{n} workers running  ·  {done} / {total} parts done  ·  total {mbps:.1f} MB/s  ·  avg {avg:.2f} MB/s per worker": "{n} işçi çalışıyor  ·  {done} / {total} parça bitti  ·  toplam {mbps:.1f} MB/s  ·  işçi başına ort. {avg:.2f} MB/s",
- "{sec} s": "{sec} sn"
+ "{sec} s": "{sec} sn",
+ "{data} parity  ·  ≈{ecc} ECC  ·  roots {roots} (repairs {roots} unreadable sectors per block)  ·  redundancy {red:.0f}%": "{data} parity  ·  ≈{ecc} ECC  ·  roots {roots} (blok başına {roots} okunamayan sektörü onarır)  ·  yedeklilik %{red:.0f}"
 }

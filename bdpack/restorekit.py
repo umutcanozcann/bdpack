@@ -33,6 +33,7 @@ RESTORE_PS1_NAME = "restore.ps1"
 RESTORE_CMD_NAME = "RESTORE.cmd"
 MANUAL_JOIN_NAME = "MANUAL-JOIN.cmd"
 README_NAME = "README.txt"
+REBUILD_NAME = "rebuild.py"            # parity discs only
 RESTORE_LOG_NAME = "restore_log.txt"
 PARTIAL_SUFFIX = ".partial"
 # Turkish-named kit files of v5 and earlier (deleted when rewriting into the same folder)
@@ -635,23 +636,228 @@ the ZIP CRC32 are checked.
 '''
 
 
-def write_kit(folder: Path, manifest: dict) -> list[Path]:
-    """Write the restore kit for one disc; return the paths to add to the ISO."""
-    folder.mkdir(parents=True, exist_ok=True)
-    for old in _OLD_KIT_FILES:             # leftover old (Turkish-named / Python) kit
-        (folder / old).unlink(missing_ok=True)
-    manifest = manifest_en(manifest)
-    verified = all(_digest(s)[1] for s in manifest["sources"])
-    files = {
-        "manifest.json": (json.dumps(manifest, indent=2, ensure_ascii=False), "utf-8"),
-        # PowerShell 5.1 treats UTF-8 without BOM as ANSI → non-ASCII characters break
-        RESTORE_PS1_NAME: (RESTORE_PS1, "utf-8-sig"),
-        RESTORE_CMD_NAME: (RESTORE_CMD, "ascii"),
-        # after chcp 65001 lines are read as UTF-8 (for non-ASCII letters in file names)
-        MANUAL_JOIN_NAME: (manual_join_cmd(manifest), "utf-8"),
-        README_NAME: (README + (README_VERIFIED if verified else README_UNVERIFIED),
-                      "utf-8-sig"),
-    }
+README_PARITY_SET = '''
+IF A WHOLE DISC IS LOST
+-----------------------
+This set has @M@ parity disc(s) in addition to the @N@ data discs. Any @M@ of the
+@T@ discs may be missing: the lost data disc(s) can be calculated from all the
+others. Read the remaining discs, including the parity disc(s), with bdpack or
+bdpack Rescue (Restore page) and choose "Rebuild missing disc"; or see
+README.txt and rebuild.py on a parity disc.
+'''
+
+README_PARITY = '''bdpack - PARITY DISC @K@ OF @M@
+===============================
+
+This disc holds no evidence files. It holds parity data calculated from the
+@N@ data discs of the set (case: @CASE@). It is needed only when a data disc is
+lost or damaged beyond repair: any @M@ of the @T@ discs (data and parity) may be
+missing.
+
+If all @N@ data discs are readable, this disc is not needed: insert data disc 1
+and run RESTORE.cmd there.
+
+REBUILDING A LOST DISC
+----------------------
+You need: every other data disc of the set and as many parity discs as there
+are lost data discs.
+
+1) With bdpack or bdpack Rescue (Windows)
+   Restore page: read the remaining data discs and the parity disc(s) into one
+   image folder, then choose "Rebuild missing disc". The rebuilt image is
+   accepted only when its SHA-1 equals the value recorded in manifest.json on
+   this disc. After that the files are restored as usual.
+
+2) Without bdpack - rebuild.py (any system with Python 3, no extra packages)
+   a) Make an image file of every remaining data disc. If an image has
+      unreadable sectors, repair it with dvdisaster first.
+   b) Copy the contents of each parity disc to its own folder.
+   c) Run, giving each image with its disc number, for example:
+      python rebuild.py --out C:\\rebuilt --parity C:\\P1 1=disc1.iso 3=disc3.iso
+   The result is an ISO image of the lost disc: mount it (right-click ->
+   Mount) and run RESTORE.cmd.
+
+HOW IT IS CALCULATED
+--------------------
+D(i) is the ISO file system area of data disc i: the first "iso_bytes" bytes of
+the disc (the dvdisaster error-correction data after it is not included),
+filled with zero bytes up to "length". P(k) is the content of all parity files
+of parity disc k, one after the other. For every byte position:
+
+   P(k) = c(k,1)*D(1) + c(k,2)*D(2) + ... + c(k,n)*D(n)
+
+calculated in the field GF(2^8) with the polynomial 0x11D (addition is XOR).
+c(k,i) are the "coefficients" in manifest.json, one row per parity disc. The
+row of the first parity disc is all ones: its content is the plain XOR of the
+data discs. The lost D(i) are found by solving these equations.
+
+This is a Reed-Solomon erasure code with a Cauchy matrix. Published basis:
+- I. S. Reed, G. Solomon, "Polynomial Codes Over Certain Finite Fields",
+  J. SIAM 8(2), 300-304, 1960. doi:10.1137/0108018
+- J. S. Plank, L. Xu, "Optimizing Cauchy Reed-Solomon Codes for Fault-Tolerant
+  Network Storage Applications", IEEE NCA 2006, 173-180.
+  doi:10.1109/nca.2006.43
+- H. P. Anvin, "The mathematics of RAID-6" (same field and polynomial)
+
+manifest.json, section "parity":
+  index, count        this parity disc, number of parity discs
+  polynomial          285 (0x11D)
+  coefficients        one row per parity disc, one value per data disc
+  length, sha1        size and SHA-1 of this disc's whole parity stream
+  files               the parity files in order: name, size, SHA-1
+  data_discs          per data disc: number, iso_bytes, SHA-1 of its ISO area
+'''
+
+REBUILD_PY = r'''#!/usr/bin/env python3
+"""Rebuild lost data discs of a bdpack set from the remaining discs. Python 3 only.
+
+python rebuild.py --out FOLDER --parity FOLDER [FOLDER ...] 1=disc1.iso 3=disc3.iso ...
+  --parity  folder(s) with the contents of a parity disc (manifest.json, parity*.bin)
+  N=IMAGE   image file of data disc N (repaired); give every data disc you still have
+The calculation is described in README.txt.
+"""
+import argparse
+import hashlib
+import json
+import os
+import sys
+
+EXP, LOG, x = [0] * 510, [0] * 256, 1
+for i in range(255):
+    EXP[i] = EXP[i + 255] = x
+    LOG[x] = i
+    x = (x << 1) ^ (0x11D if x & 0x80 else 0)
+
+
+def mul(a, b):
+    return EXP[LOG[a] + LOG[b]] if a and b else 0
+
+
+def inverse(a):
+    n = len(a)
+    w = [list(r) + [int(i == j) for j in range(n)] for i, r in enumerate(a)]
+    for c in range(n):
+        p = next(r for r in range(c, n) if w[r][c])
+        w[c], w[p] = w[p], w[c]
+        f = EXP[255 - LOG[w[c][c]]]
+        w[c] = [mul(f, v) for v in w[c]]
+        for r in range(n):
+            if r != c and w[r][c]:
+                g = w[r][c]
+                w[r] = [v ^ mul(g, u) for v, u in zip(w[r], w[c])]
+    return [r[n:] for r in w]
+
+
+def blocks(files, length, size, want, name):
+    """The first `length` bytes of the files in blocks, zero filled; checks the SHA-1."""
+    h, left, todo = hashlib.sha1(), length, list(files)
+    f = None
+    while True:
+        buf = b""
+        while len(buf) < size and left:
+            if f is None:
+                if not todo:
+                    sys.exit("%s: file too short" % name)
+                f = open(todo.pop(0), "rb")
+            d = f.read(min(size - len(buf), left))
+            if not d:
+                f.close()
+                f = None
+                continue
+            buf += d
+            left -= len(d)
+        h.update(buf)
+        if not left and h is not None and want:
+            if h.hexdigest() != want.lower():
+                sys.exit("%s: SHA-1 does not match the manifest - repair the image first" % name)
+            want = None
+        yield buf + bytes(size - len(buf))
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--parity", nargs="+", required=True)
+    ap.add_argument("images", nargs="*", metavar="N=IMAGE")
+    a = ap.parse_args()
+    # "--parity P1 1=a.iso": the images may have been taken for parity folders
+    folders = [p for p in a.parity if os.path.isdir(p)]
+    pairs = a.images + [p for p in a.parity if not os.path.isdir(p)]
+    have = {int(n): path for n, path in (p.split("=", 1) for p in pairs)}
+    par = {}
+    for d in folders:
+        with open(os.path.join(d, "manifest.json"), encoding="utf-8-sig") as f:
+            p = json.load(f)["parity"]
+        par[p["index"]] = (d, p)
+    p0 = next(iter(par.values()))[1]
+    if any(p["data_discs"] != p0["data_discs"] for _d, p in par.values()):
+        sys.exit("the parity discs belong to different sets")
+    table = {d["disc"]: d for d in p0["data_discs"]}
+    coef, length = p0["coefficients"], p0["length"]
+    known = sorted(i for i in table if i in have)
+    lost = sorted(i for i in table if i not in have)
+    if not lost:
+        sys.exit("no data disc is missing")
+    if len(lost) > len(par):
+        sys.exit("%d data discs are missing, only %d parity disc(s) given" % (len(lost), len(par)))
+    use = sorted(par)[:len(lost)]
+    inv = inverse([[coef[k - 1][i - 1] for i in lost] for k in use])
+    rows = []
+    for r in range(len(lost)):
+        row = []
+        for i in known:
+            v = 0
+            for q, k in enumerate(use):
+                v ^= mul(inv[r][q], coef[k - 1][i - 1])
+            row.append(v)
+        rows.append(row + inv[r])
+    size = 4 << 20
+    src = [blocks([have[i]], table[i]["iso_bytes"], size, table[i]["sha1"], "disc %d" % i)
+           for i in known]
+    src += [blocks([os.path.join(par[k][0], f["name"]) for f in par[k][1]["files"]], length, size,
+                   par[k][1]["sha1"], "parity disc %d" % k) for k in use]
+    tabs = {c: bytes(mul(c, v) for v in range(256)) for r in rows for c in r}
+    os.makedirs(a.out, exist_ok=True)
+    names = [os.path.join(a.out, "disc%02d_rebuilt.iso" % i) for i in lost]
+    out = [open(n + ".partial", "wb") for n in names]
+    hs = [hashlib.sha1() for _n in names]
+    for pos in range(0, length, size):
+        data = [next(s) for s in src]
+        for r, i in enumerate(lost):
+            v = 0
+            for c, d in zip(rows[r], data):
+                if c:
+                    v ^= int.from_bytes(d if c == 1 else d.translate(tabs[c]), "little")
+            b = v.to_bytes(size, "little")[:max(0, table[i]["iso_bytes"] - pos)]
+            out[r].write(b)
+            hs[r].update(b)
+        print("\r%5.1f %%" % (100.0 * min(length, pos + size) / length), end="", flush=True)
+    print()
+    bad = 0
+    for r, i in enumerate(lost):
+        out[r].close()
+        if hs[r].hexdigest() == table[i]["sha1"].lower():
+            os.replace(names[r] + ".partial", names[r])
+            print("disc %d rebuilt, SHA-1 OK: %s" % (i, names[r]))
+        else:
+            bad = 1
+            print("disc %d: SHA-1 MISMATCH, kept as %s.partial" % (i, names[r]))
+    sys.exit(bad)
+
+
+if __name__ == "__main__":
+    main()
+'''
+
+
+def _fill(text: str, **kw) -> str:
+    for k, v in kw.items():
+        text = text.replace(f"@{k}@", str(v))
+    return text
+
+
+def _write(folder: Path, files: dict[str, tuple[str, str]]) -> list[Path]:
     paths: list[Path] = []
     for name, (content, enc) in files.items():
         p = folder / name
@@ -659,3 +865,36 @@ def write_kit(folder: Path, manifest: dict) -> list[Path]:
         p.write_bytes(content.replace("\r\n", "\n").replace("\n", "\r\n").encode(enc))
         paths.append(p)
     return paths
+
+
+def write_parity_kit(folder: Path, manifest: dict) -> list[Path]:
+    '''Manifest, instructions and rebuild script of a parity disc.'''
+    folder.mkdir(parents=True, exist_ok=True)
+    par, n = manifest["parity"], int(manifest["disc_count"])
+    return _write(folder, {
+        "manifest.json": (json.dumps(manifest, indent=2, ensure_ascii=False), "utf-8"),
+        README_NAME: (_fill(README_PARITY, K=par["index"], M=par["count"], N=n,
+                            T=n + par["count"], CASE=manifest.get("case", "")), "utf-8-sig"),
+        REBUILD_NAME: (REBUILD_PY, "utf-8"),
+    })
+
+
+def write_kit(folder: Path, manifest: dict) -> list[Path]:
+    """Write the restore kit for one disc; return the paths to add to the ISO."""
+    folder.mkdir(parents=True, exist_ok=True)
+    for old in _OLD_KIT_FILES:             # leftover old (Turkish-named / Python) kit
+        (folder / old).unlink(missing_ok=True)
+    manifest = manifest_en(manifest)
+    verified = all(_digest(s)[1] for s in manifest["sources"])
+    m = int(manifest.get("parity_count") or 0)
+    n = int(manifest.get("disc_count") or 1)
+    return _write(folder, {
+        "manifest.json": (json.dumps(manifest, indent=2, ensure_ascii=False), "utf-8"),
+        # PowerShell 5.1 treats UTF-8 without BOM as ANSI → non-ASCII characters break
+        RESTORE_PS1_NAME: (RESTORE_PS1, "utf-8-sig"),
+        RESTORE_CMD_NAME: (RESTORE_CMD, "ascii"),
+        # after chcp 65001 lines are read as UTF-8 (for non-ASCII letters in file names)
+        MANUAL_JOIN_NAME: (manual_join_cmd(manifest), "utf-8"),
+        README_NAME: (README + (_fill(README_PARITY_SET, M=m, N=n, T=n + m) if m else "")
+                      + (README_VERIFIED if verified else README_UNVERIFIED), "utf-8-sig"),
+    })

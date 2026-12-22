@@ -163,3 +163,8 @@ def pgettext(context: str, text: str) -> str:
 def tr(text: str, **kw) -> str:
     """_() + str.format in one call: tr("{n} discs", n=3)."""
     return _(text).format(**kw) if kw else _(text)
+
+
+def upper(text: str) -> str:
+    """Capitals in the interface language: Turkish i → İ (str.upper() gives I)."""
+    return text.replace("i", "İ").upper() if lang() == "tr" else text.upper()

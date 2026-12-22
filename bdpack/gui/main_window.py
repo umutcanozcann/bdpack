@@ -28,13 +28,13 @@ from PySide6.QtWidgets import (
 from ..budget import disc_budget
 from ..capacity import MEDIA
 from ..engine import Source
-from ..i18n import LANGS, N_, _, lang, num, percent, pgettext, set_lang
+from ..i18n import LANGS, N_, _, lang, num, percent, pgettext, set_lang, upper
 from ..mmc import reason_text
 from ..tools import resolve
 from . import theme
 from .widgets import (
-    DiscPlanChart, Legend, ProgressPanel, RecoveryChart, ScaledImage, card, fmt_bytes, hint, mono,
-    stat, table,
+    DiscPlanChart, Legend, ProgressPanel, RecoveryChart, ScaledImage, card, fmt_bytes,
+    fmt_duration, hint, mono, stat, table,
 )
 
 from ..tools import hash_name, hash_key
@@ -817,8 +817,8 @@ class MainWindow(QMainWindow):
         c2, l2 = card(_("Options — choose one"))
         self.tbl_opts = table([_("Discs"), _("Data/disc (fullest)"), _("ECC (min)"),
                                _("roots (min)"), _("Redundancy"), _("Contiguous damage"),
-                               _("Scattered loss"), ""], [],
-                              numeric={0, 1, 2, 3, 4, 5, 6}, stretch_col=7)
+                               _("Scattered loss"), _("Suggested parity"), ""], [],
+                              numeric={0, 1, 2, 3, 4, 5, 6, 7}, stretch_col=8)
         self.tbl_opts.setSelectionMode(QAbstractItemView.SingleSelection)
         self.tbl_opts.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.tbl_opts.setFocusPolicy(Qt.StrongFocus)
@@ -838,7 +838,32 @@ class MainWindow(QMainWindow):
         c3, l3 = card(_("Selected plan — data and ECC per disc"))
         l3.addWidget(Legend([(DiscPlanChart.DATA, _("data (ZIP parts)")),
                              (DiscPlanChart.PAY, _("ISO + restore kit share")),
+                             (DiscPlanChart.PARITY, _("parity (rebuilds a lost disc)")),
                              (DiscPlanChart.ECC, _("ECC (RS03, all remaining space)"))]))
+        from PySide6.QtWidgets import QCheckBox
+
+        from .. import settings
+        from ..parity import DISCS_PER_PARITY, MAX_PARITY
+        pr = QHBoxLayout()
+        self.chk_parity = QCheckBox(_("Add parity discs"))
+        self.chk_parity.setChecked(bool(settings.get("parity")))
+        self.chk_parity.toggled.connect(self._parity_toggled)
+        self.spn_parity = QSpinBox()
+        self.spn_parity.setRange(1, MAX_PARITY)
+        self.spn_parity.valueChanged.connect(lambda _v: self._parity_changed())
+        self.lbl_parity = QLabel("")
+        self.lbl_parity.setWordWrap(True)
+        self.lbl_parity.setStyleSheet("font-weight:600;")
+        pr.addWidget(self.chk_parity)
+        pr.addWidget(self.spn_parity)
+        pr.addSpacing(10)
+        pr.addWidget(self.lbl_parity, 1)
+        l3.addLayout(pr)
+        l3.addWidget(hint(_("ECC repairs scratches inside a disc; a parity disc replaces a disc "
+                            "that is lost or cannot be repaired at all. Number of discs that may "
+                            "be lost = number of parity discs. Suggested: 1 parity disc for "
+                            "every {k} data discs. Keep the parity discs in a different place."
+                            ).format(k=DISCS_PER_PARITY)))
         self.chart = DiscPlanChart()
         l3.addWidget(self.chart)
         hb = QHBoxLayout()
@@ -898,6 +923,7 @@ class MainWindow(QMainWindow):
         if not hasattr(self, "tbl_opts"):
             return
         k = self.session.record
+        from ..parity import recommended
         from ..pipeline import disc_options
         self.session.options = disc_options(k, self._selected_medium()) if k else []
         opts = self.session.options
@@ -911,10 +937,11 @@ class MainWindow(QMainWindow):
                     str(o["roots"]), percent(o['redundancy_pct'], 0),
                     f"{fmt_bytes(k['contiguous_bytes'])} ({pct(k['contiguous_pct'] / 100)})",
                     pct(k["random_pct"]["0.999"] / 100),
+                    f"+{recommended(o['discs'])}" if recommended(o["discs"]) else "—",
                     _("fewest discs") if o["recommended"] else ""]
             for c, val in enumerate(vals):
                 it = QTableWidgetItem(val)
-                if c < 7:
+                if c < 8:
                     it.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
                 t.setItem(r, c, it)
         t.setFixedHeight(46 + 34 * max(1, len(opts)))
@@ -933,16 +960,65 @@ class MainWindow(QMainWindow):
         if rows:
             self.session.chosen = min(rows)
         o = self._chosen_option()
-        from ..pipeline import ISO_PAY
-        if o:
-            self.chart.set_plan(o["disc_details"], o["medium_bytes"], ISO_PAY)
-        else:
-            self.chart.set_plan([], 1, 0)
+        from ..parity import recommended
+        if o and recommended(o["discs"]):              # a new plan starts from the suggestion
+            self.spn_parity.blockSignals(True)
+            self.spn_parity.setValue(recommended(o["discs"]))
+            self.spn_parity.blockSignals(False)
         self._refresh_recovery(o)
-        self.btn_build.setEnabled(o is not None and not self._busy())
-        self.btn_build.setText(_("Build {discs} with this plan").format(discs=_n_discs(o['discs']))
-                               if o else _("Build images with this plan"))
+        self._parity_changed()
         self._refresh_chips()
+
+    def _parity_count(self) -> int:
+        """Parity discs of the chosen plan (0: none, or a single data disc)."""
+        o = self._chosen_option()
+        return (self.spn_parity.value() if o and o["discs"] >= 2 and self.chk_parity.isChecked()
+                else 0)
+
+    def _parity_toggled(self, on: bool) -> None:
+        from .. import settings
+        settings.set("parity", bool(on))
+        self._parity_changed()
+
+    def _parity_changed(self) -> None:
+        """Chart, explanation and build button for the chosen plan + parity discs."""
+        from ..capacity import redundancy_pct, roots_for_payload
+        from ..parity import recommended
+        from ..pipeline import ISO_PAY
+        o, m = self._chosen_option(), self._parity_count()
+        n = o["discs"] if o else 0
+        self.chk_parity.setEnabled(n >= 2)
+        self.spn_parity.setEnabled(n >= 2 and self.chk_parity.isChecked())
+        self.btn_build.setEnabled(o is not None and not self._busy())
+        if not o:
+            self.chart.set_plan([], 1, 0)
+            self.lbl_parity.setText("")
+            self.btn_build.setText(_("Build images with this plan"))
+            return
+        disks = list(o["disc_details"])
+        if m:
+            # as long as the fullest disc's ISO, plus its own file system
+            d = o["fullest_bytes"]
+            ps = (d + ISO_PAY + 2047) // 2048
+            r = roots_for_payload(ps, self._selected_medium())
+            disks += [{"data_bytes": d, "ecc_bytes": max(0, o["medium_bytes"] - ps * 2048),
+                       "roots": r, "redundancy_pct": redundancy_pct(r), "parity": k}
+                      for k in range(1, m + 1)]
+        self.chart.set_plan(disks, o["medium_bytes"], ISO_PAY)
+        if n < 2:
+            text = _("A single disc needs no parity disc: burn a second copy instead.")
+        elif m:
+            text = _("{n} data + {m} parity = {total} discs. Any {m} of the {total} discs may be "
+                     "lost: the data is rebuilt from the others.").format(n=n, m=m, total=n + m)
+        else:
+            text = _("Without parity, a lost disc cannot be brought back. Suggested for "
+                     "{n} discs: {m} parity.").format(n=n, m=recommended(n))
+        if m and m != recommended(n):
+            text += " " + _("(suggested: {m})").format(m=recommended(n))
+        self.lbl_parity.setText(text)
+        self.btn_build.setText(
+            _("Build {total} discs ({n} data + {m} parity)").format(total=n + m, n=n, m=m) if m
+            else _("Build {discs} with this plan").format(discs=_n_discs(n)))
 
     def resizeEvent(self, ev) -> None:  # noqa: N802
         """Disc plan: the compression card sits above the options table when the
@@ -1065,7 +1141,8 @@ class MainWindow(QMainWindow):
     def _build_build(self) -> QWidget:
         self.pb = ProgressPanel(
             [("iso", _("ISO (parts + restore kit)")),
-             ("ecc", _("RS03 ECC (all remaining space) + image SHA-256"))],
+             ("ecc", _("RS03 ECC (all remaining space) + image SHA-256")),
+             ("parity", _("Parity calculation (once, over all data discs)"))],
             _("Using the chosen plan, an ISO is created for each disc and dvdisaster fills "
               "the rest of the medium with ECC. This application does not burn discs."),
             disc_bar=True)
@@ -1094,26 +1171,30 @@ class MainWindow(QMainWindow):
         if work is None or not work.exists():
             QMessageBox.warning(self, _("Image build"), _("Working folder not found."))
             return
-        old = sorted(work.glob("disc*-aug.iso"))
+        old = sorted([*work.glob("disc*-aug.iso"), *work.glob("parity*-aug.iso")])
         if old and QMessageBox.question(
                 self, _("Previous images"), _(
                     "The folder contains {n} disc image(s); rebuild with the chosen "
                     "plan?").format(n=len(old))) != QMessageBox.Yes:
             return
-        for f in [*old, *work.glob("disc*-aug.iso.sha256"), *work.glob("disc*-aug.iso.sha1")]:
+        for f in [*old, *work.glob("disc*-aug.iso.sha256"), *work.glob("disc*-aug.iso.sha1"),
+                  *work.glob("parity*-aug.iso.sha1")]:
             f.unlink(missing_ok=True)
         from ..tools import ABORT
         ABORT.clear()
         from .workers import DiscsWorker
-        self.pb.reset(discs=o["discs"])
+        m = self._parity_count()
+        self.pb.reset(discs=o["discs"] + m, parity=bool(m))
         self.pb.started()
         self.pb.add_log(_("plan: {discs} · roots ≥ {roots}").format(discs=_n_discs(o['discs']),
-                                                                       roots=o['roots']))
+                                                                       roots=o['roots'])
+                        + (_(" · + {m} parity").format(m=m) if m else ""))
         self.nav.setCurrentRow(P_BUILD)
         self.btn_build.setEnabled(False)
         self.worker_discs = DiscsWorker(k, work, self._selected_medium(), o["groups"],
                                         min_roots=disc_budget(self._selected_medium(),
-                                                              MIN_PCT).roots, parent=self)
+                                                              MIN_PCT).roots,
+                                        parity=m, parent=self)
         self.worker_discs.progress.connect(self.pb.update)
         self.worker_discs.finished_ok.connect(self._discs_done)
         self.worker_discs.cancelled.connect(lambda: self._job_end(self.pb, N_("cancelled")))
@@ -1138,6 +1219,7 @@ class MainWindow(QMainWindow):
                    for w in (self.worker_zip, self.worker_discs,
                              getattr(self, "worker_read", None),
                              getattr(self, "worker_restore", None),
+                             getattr(self, "worker_rebuild", None),
                              getattr(self, "worker_plain", None)))
 
     def _stop(self) -> None:
@@ -1156,7 +1238,7 @@ class MainWindow(QMainWindow):
         """`state` is the English msgid (N_): the panel translates it itself."""
         panel.finished(state)
         text = _(state)
-        panel.add_log(text.replace("i", "İ").upper() if lang() == "tr" else text.upper())
+        panel.add_log(upper(text))
         self._option_selected()
 
     def _job_fail(self, panel: ProgressPanel, msg: str) -> None:
@@ -1231,7 +1313,8 @@ class MainWindow(QMainWindow):
         t.setRowCount(len(discs))
         self._verify_rows = {}
         for r, d in enumerate(discs):
-            vals = [f"{d['disc']} / {d['disc_total']}", Path(d["path"]).name,
+            vals = [_("Parity {k}").format(k=d["parity"]) if d.get("parity")
+                    else f"{d['disc']} / {d['disc_total']}", Path(d["path"]).name,
                     hash_key(d)[1] or "—", str(d["ecc"]["roots"]), "—", "—"]
             for c, val in enumerate(vals):
                 it = QTableWidgetItem(val)
@@ -1463,6 +1546,12 @@ class MainWindow(QMainWindow):
         self.tbl_set = table([_("Disc"), _("Status"), _("Image")], [], stretch_col=2)
         l3.addWidget(self.tbl_set)
         rb = QHBoxLayout()
+        self.btn_rebuild = QPushButton(_("Rebuild missing disc"))
+        self.btn_rebuild.setToolTip(_("Calculates the image of a lost disc from all the other "
+                                      "discs and the parity disc(s); accepted only if its hash "
+                                      "matches the recorded one."))
+        self.btn_rebuild.setVisible(False)
+        self.btn_rebuild.clicked.connect(self._start_rebuild)
         self.btn_restore_files = QPushButton(_("Restore files…"))
         self.btn_restore_files.setObjectName("primary")
         self.btn_restore_files.setEnabled(False)
@@ -1472,6 +1561,7 @@ class MainWindow(QMainWindow):
         self.lbl_restore_state.setObjectName("hint")
         self.lbl_restore_state.setWordWrap(True)
         rb.addWidget(self.lbl_restore_state, 1)
+        rb.addWidget(self.btn_rebuild)
         rb.addWidget(self.btn_restore_files)
         l3.addLayout(rb)
         self.pb_restore = QProgressBar()
@@ -1485,7 +1575,12 @@ class MainWindow(QMainWindow):
 
         self.worker_read = None
         self.worker_restore = None
+        self.worker_rebuild = None
         self.disc_images: dict[int, str] = {}
+        self.parity_images: dict[int, str] = {}
+        self.parity_count = 0
+        self.rebuilt: set[int] = set()
+        self._set_case = ""
         self.disc_count = 0
         self._map_timer = QTimer(self)
         self._map_timer.setInterval(250)
@@ -1891,6 +1986,7 @@ class MainWindow(QMainWindow):
         return any(w is not None and w.isRunning()
                    for w in (getattr(self, "worker_read", None),
                              getattr(self, "worker_restore", None),
+                             getattr(self, "worker_rebuild", None),
                              getattr(self, "worker_plain", None)))
 
     def _image_folder(self) -> Path | None:
@@ -1952,6 +2048,10 @@ class MainWindow(QMainWindow):
         self._map_timer.start()
 
     def _stop_read(self) -> None:
+        w = self.worker_rebuild
+        if w is not None and w.isRunning():
+            w.stop()
+            return
         if self.worker_read is not None and self.worker_read.isRunning():
             self.worker_read.stop()
             self._read_log(_("stop requested — finishing the current read"))
@@ -2134,30 +2234,110 @@ class MainWindow(QMainWindow):
             from ..discread import REPAIRED
             self.rd["repaired"].setText(num(int((self.worker_read.map == REPAIRED).sum()), ","))
             self.rd["crc"].setText(num(info.get('crc', 0), ","))
-        if "disc" in info and ok:
-            self.disc_images[info["disc"]] = info["image"]
+        if ("disc" in info or "parity" in info) and ok:
+            if info["discs"] != self.disc_count or info.get("case", "") != self._set_case:
+                if self.disc_count:                     # another set: do not mix the two
+                    self._read_log(_("this disc belongs to another set — the list starts again"))
+                self.disc_images, self.parity_images = {}, {}
+                self.parity_count = 0
+                self.rebuilt = set()
             self.disc_count = info["discs"]
+            self.parity_count = max(self.parity_count, info.get("parity_count", 0))
+            if "parity" in info:
+                self.parity_images[info["parity"]] = info["image"]
+            else:
+                self.disc_images[info["disc"]] = info["image"]
+                self.rebuilt.discard(info["disc"])
             self._fill_disc_set(info.get("case", ""))
         elif "manifest_error" in info:
             self._read_log(_("manifest.json could not be read: {error}").format(
                 error=info["manifest_error"]))
 
     def _fill_disc_set(self, case: str) -> None:
-        n = self.disc_count
+        self._set_case = case
+        n, m = self.disc_count, self.parity_count
         t = self.tbl_set
-        t.setRowCount(n)
+        t.setRowCount(n + m)
+        left = [i for i in range(1, n + 1) if i not in self.disc_images]
         for i in range(1, n + 1):
             img = self.disc_images.get(i)
-            for c, val in enumerate([f"{i} / {n}", _("read and repaired") if img else
+            for c, val in enumerate([f"{i} / {n}",
+                                     _("rebuilt from parity — hash matches") if i in self.rebuilt
+                                     else _("read and repaired") if img else
                                      _("not read yet — insert this disc"), img or ""]):
                 t.setItem(i - 1, c, QTableWidgetItem(val))
-        t.setFixedHeight(46 + 34 * max(1, n))
-        left = [i for i in range(1, n + 1) if i not in self.disc_images]
-        self.btn_restore_files.setEnabled(not left and not self._read_busy())
-        self.lbl_restore_state.setText(
-            _("Case {case}: all {n} disc(s) ready — restore the files.").format(case=case, n=n)
-            if not left else
-            _("Case {case}: insert disc {i} of {n} and press Read disc.").format(case=case, i=left[0], n=n))
+        for k in range(1, m + 1):
+            img = self.parity_images.get(k)
+            for c, val in enumerate([_("Parity {k}").format(k=k), _("read and repaired") if img
+                                     else _("needed only if a disc is lost"), img or ""]):
+                t.setItem(n + k - 1, c, QTableWidgetItem(val))
+        t.setFixedHeight(46 + 34 * max(1, n + m))
+        have = len(self.parity_images)
+        busy = self._read_busy()
+        self.btn_restore_files.setEnabled(not left and not busy)
+        self.btn_rebuild.setVisible(bool(left) and m > 0)
+        self.btn_rebuild.setEnabled(0 < len(left) <= have and not busy)
+        if not left:
+            text = _("Case {case}: all {n} disc(s) ready — restore the files.").format(
+                case=case, n=n)
+        else:
+            text = _("Case {case}: insert disc {i} of {n} and press Read disc.").format(
+                case=case, i=left[0], n=n)
+            which = ", ".join(str(i) for i in left)
+            if m and len(left) <= have:
+                text += " " + _("If disc {which} is lost: press Rebuild missing disc.").format(
+                    which=which)
+            elif m and len(left) <= m:
+                text += " " + _("If disc {which} is lost: read {more} parity disc(s) "
+                                "instead.").format(which=which, more=len(left) - have)
+            elif m:
+                text += " " + _("Up to {m} lost disc(s) can be rebuilt from parity.").format(m=m)
+        self.lbl_restore_state.setText(text)
+
+    # ------------------------------------------------------------ rebuilding a lost disc
+    def _start_rebuild(self) -> None:
+        from .workers import RebuildWorker
+        if self._read_busy():
+            return
+        out = Path(next(iter(self.parity_images.values()))).parent
+        w = RebuildWorker(self.disc_images, self.parity_images, out, parent=self)
+        w.progress.connect(self._on_rebuild_progress)
+        w.finished_ok.connect(self._on_rebuilt)
+        w.failed.connect(self._on_rebuild_failed)
+        w.cancelled.connect(lambda: self._rebuild_ended(_("rebuild stopped")))
+        self.worker_rebuild = w
+        self.btn_rebuild.setEnabled(False)
+        self.btn_read.setEnabled(False)
+        self.btn_open_img.setEnabled(False)
+        self.btn_read_stop.setEnabled(True)
+        self._read_log(_("rebuilding the missing disc(s) from parity …"))
+        w.start()
+
+    def _on_rebuild_progress(self, frac: float, speed: float, eta) -> None:
+        self.pb_restore.setValue(int(1000 * frac))
+        self.lbl_restore_state.setText(_("rebuilding: {left} left · {speed}/s · {eta}").format(
+            left=percent(100 * (1 - frac)), speed=fmt_bytes(speed),
+            eta=_("remaining {time}").format(time=fmt_duration(eta)) if eta is not None
+            else _("measuring the remaining time")))
+
+    def _rebuild_ended(self, log: str) -> None:
+        self.worker_rebuild.wait()                  # emitted from run(): let the thread end
+        self._read_log(log)
+        self._read_buttons()
+        self.pb_restore.setValue(0)
+        self._fill_disc_set(self._set_case)
+
+    def _on_rebuilt(self, made: dict) -> None:
+        for i, p in made.items():
+            self.disc_images[i] = str(p)
+            self.rebuilt.add(i)
+        self._rebuild_ended("\n".join(
+            _("disc {i} rebuilt from parity, hash matches: {path}").format(i=i, path=p)
+            for i, p in sorted(made.items())))
+
+    def _on_rebuild_failed(self, msg: str) -> None:
+        self._rebuild_ended(_("ERROR: {message}").format(message=msg))
+        QMessageBox.critical(self, _("Rebuild failed"), msg)
 
     # ------------------------------------------------------------ restoring
     def _start_restore_files(self) -> None:

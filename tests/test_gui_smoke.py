@@ -66,18 +66,18 @@ def test_options_from_real_compressed_sizes_and_user_choice(app):
     assert [o["discs"] for o in opts] == [2, 3, 4]
     assert opts[0]["recommended"]
     assert opts[0]["roots"] < opts[1]["roots"] < opts[2]["roots"]
-    assert w.btn_build.isEnabled() and "2 discs" in w.btn_build.text()
-    assert len(w.chart.disks) == 2
+    assert w.btn_build.isEnabled() and "2 data + 1 parity" in w.btn_build.text()
+    assert len(w.chart.disks) == 3                              # 2 data + 1 suggested parity
     # recoverability: one curve per option, report_lines EXACT/MODEL, metric columns in the table
     assert len(w.chart_rec.curves) == 3 and w.chart_rec.sel == 0
     assert "EXACT" in w.lbl_rec.text() and "1 mm" in w.lbl_rec.text()
-    assert w.tbl_opts.columnCount() == 8 and w.tbl_opts.item(0, 6).text().endswith("%")
+    assert w.tbl_opts.columnCount() == 9 and w.tbl_opts.item(0, 6).text().endswith("%")
     assert w.lbl_map.pixmap() is not None and not w.lbl_map.pixmap().isNull()
     for d in w.chart.disks:                          # disc full: data + margin + ECC
         assert d["data_bytes"] + d["ecc_bytes"] <= MEDIA["BD"] * 2048
     w.tbl_opts.selectRow(1)                          # the user picks 3 discs
     assert w.session.chosen == 1
-    assert len(w.chart.disks) == 3 and "3 discs" in w.btn_build.text()
+    assert len(w.chart.disks) == 4 and "3 data + 1 parity" in w.btn_build.text()
     assert "3 discs" in w.chips["plan"].text()
     assert "two reads identical" in w.v_k_verify.text()
 

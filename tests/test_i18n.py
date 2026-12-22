@@ -203,3 +203,11 @@ def test_no_bare_english_ui_text_left_in_gui_calls():
                             not re.fullmatch(r"[A-Za-z0-9_.\-/\\ :*();]+\.(exe|iso|zip|json|txt|png)\)?|\*\.\w+.*", text):
                         bare.append(f"{f.name}:{node.lineno}: {text[:60]!r}")
     assert not bare, "untranslated UI text:\n" + "\n".join(bare[:60])
+
+
+def test_turkish_capitals(monkeypatch):
+    from bdpack import i18n
+    monkeypatch.setattr(i18n, "lang", lambda: "tr")
+    assert i18n.upper("birini seçin") == "BİRİNİ SEÇİN"
+    monkeypatch.setattr(i18n, "lang", lambda: "en")
+    assert i18n.upper("disc drive") == "DISC DRIVE"

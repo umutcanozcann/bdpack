@@ -941,15 +941,17 @@ def build_all_discs(sources: list[str | Path], workdir: str | Path, budget: Budg
                     method: str = "deflate_fast", threads: int = 8,
                     volume_bytes: int | None = None, parallel: int = 12,
                     min_chunk_mib: int = 256, max_chunk_mib: int = 512,
-                    operator: str = "", verify: bool = True,
+                    operator: str = "", verify: bool = True, parity: int | None = 0,
                     cb: Callback | None = None) -> list[dict]:
     """In one step: compress → (fewest discs for the budget, balanced) → produce discs.
 
     Intended for the CLI and tests; the GUI calls the two stages separately (the
     decision is made after compression with the real size). `volume_bytes` and
-    `threads` are ignored.
+    `threads` are ignored. `parity`: number of parity discs, None = the suggested
+    number for the resulting disc count.
     """
     from .budget import balance_groups
+    from .parity import recommended
 
     record = compress_sources(sources, workdir, label=label, operator=operator,
                              method=method, parallel=parallel,
@@ -960,12 +962,13 @@ def build_all_discs(sources: list[str | Path], workdir: str | Path, budget: Budg
     except ValueError as exc:
         raise RuntimeError(str(exc)) from exc
     return build_discs(record, workdir, medium_sectors, groups, label=label,
-                       operator=operator, min_roots=budget.roots, cb=cb)
+                       operator=operator, min_roots=budget.roots,
+                       parity=recommended(len(groups)) if parity is None else parity, cb=cb)
 
 
 def build_discs(record: dict, workdir: str | Path, medium_sectors: int,
                 groups: list[list[int]], *, label: str | None = None,
-                operator: str | None = None, min_roots: int = 8,
+                operator: str | None = None, min_roots: int = 8, parity: int = 0,
                 cb: Callback | None = None) -> list[dict]:
     """STAGE 3 — per-disc ISO + RS03 ECC + restore kit with the chosen distribution.
 
@@ -973,14 +976,22 @@ def build_discs(record: dict, workdir: str | Path, medium_sectors: int,
     Every image fills the medium (dvdisaster -n medium size): less data means
     more ECC. Writes `production_record.json/.txt` and `discNN-aug.iso.sha1` to
     the work folder.
+
+    `parity`: number of parity discs added to the set (`parityNN-aug.iso`, see
+    bdpack.parity); that many discs of the finished set may be lost. In the result
+    list they follow the data discs and carry `parity` / `parity_total`.
     """
     from . import __version__
     from .dvdisaster import parse_header
     from .iso import make_iso
-    from .restorekit import write_kit
+    from .capacity import payload_max
+    from .restorekit import write_kit, write_parity_kit
 
     from .tools import clear_job_tmp, set_job_dir
     work = Path(workdir)
+    payload_cap = payload_max(medium_sectors, min_roots) * 2048
+    if parity:
+        _check_parity(record, groups, parity, medium_sectors, payload_cap, work)
     set_job_dir(work)
     t0 = time.time()
     jlog((_("DISC PRODUCTION started · {n} disc · medium {sectors} sectors")
@@ -999,73 +1010,64 @@ def build_discs(record: dict, workdir: str | Path, medium_sectors: int,
                        "parts": [{**p, "disc": part_disc[p["name"]]}
                                     for p in s["parts"]]}
                       for s in record["sources"]]
-    payload_cap = None
+    total = n + parity
     results: list[dict] = []
-    for i, g in enumerate(groups, 1):
-        group = [iso_dir / flat[j]["name"] for j in g]
-        manifest = {"format_version": 4, "tool": f"bdpack {__version__}", "case": label,
-                    "disc": f"{i}/{n}", "disc_count": n,
-                    "created_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-                    "format": f"zip-{record.get('method', '?')}, byte-range "
-                             f"parts, no multi-volume",
-                    "sources": global_sources}
-        kit = write_kit(work / f"restore{i:02d}", manifest)
 
-        iso_path = work / f"disc{i:02d}.iso"
+    def make_image(i: int, stem: str, title: str, group: list[Path], kit: list[Path],
+                   volume: str, ident: dict) -> None:
+        """One finished image: files → ISO → RS03 to the medium size → hashes, metrics."""
+        iso_path = work / f"{stem}.iso"
         iso_path.unlink(missing_ok=True)
         payload = group + kit
         total_payload = max(1, sum(p.stat().st_size for p in payload))
-        _emit(cb, Progress(i, n, "iso", 0.0, _("Writing ISO: {name}").format(name=iso_path.name),
+        _emit(cb, Progress(i, total, "iso", 0.0, _("Writing ISO: {name}").format(name=iso_path.name),
                            file=iso_path.name, bytes_total=total_payload))
         stop = threading.Event()
         threading.Thread(
             target=_poll_growth,
             kwargs=dict(path=iso_path, total=total_payload,
-                        base=Progress(i, n, "iso", None), cb=cb, stop=stop,
+                        base=Progress(i, total, "iso", None), cb=cb, stop=stop,
                         every=0.25, label=iso_path.name), daemon=True).start()
-        if payload_cap is None:
-            from .capacity import payload_max
-            payload_cap = payload_max(medium_sectors, min_roots) * 2048
         try:
-            iso = make_iso(payload, iso_path, label, max_bytes=payload_cap)
+            iso = make_iso(payload, iso_path, volume, max_bytes=payload_cap)
         finally:
             stop.set()
-        iso_hash = _hash_file(iso_path, cb, Progress(i, n, "iso", None), iso_path.name)
+        iso_hash = _hash_file(iso_path, cb, Progress(i, total, "iso", None), iso_path.name)
 
         # Rename instead of copying: dvdisaster -c grows the image in place; the ISO
         # content stays unchanged as the first sectors of the image (iso hash).
-        aug_path = work / f"disc{i:02d}-aug.iso"
+        aug_path = work / f"{stem}-aug.iso"
         aug_path.unlink(missing_ok=True)
         os.replace(iso_path, aug_path)
-        _emit(cb, Progress(i, n, "ecc", 0.0, f"ECC: {aug_path.name}",
+        _emit(cb, Progress(i, total, "ecc", 0.0, f"ECC: {aug_path.name}",
                            file=aug_path.name))
         _popen([resolve("dvdisaster"), "-i", str(aug_path), "-mRS03",
                 "-n", str(medium_sectors), "-c"],
-               ECC_PCT, Progress(i, n, "ecc", None), cb,
+               ECC_PCT, Progress(i, total, "ecc", None), cb,
                bytes_total=medium_sectors * 2048, file_name=aug_path.name)
         payload_sectors = (iso.bytes + 2047) // 2048
         hdr = parse_header(aug_path, sector=payload_sectors)
         roots = hdr["eccBytes"]
         if roots < min_roots:
-            raise RuntimeError(_("disc{i:02d}: roots {roots} < minimum {min}").format(
-                i=i, roots=roots, min=min_roots))
+            raise RuntimeError(_("{name}: roots {roots} < minimum {min}").format(
+                name=stem, roots=roots, min=min_roots))
         aug_bytes = aug_path.stat().st_size
         if aug_bytes > medium_sectors * 2048:
-            raise RuntimeError(_("disc{i:02d}: image larger than the medium ({n} bytes)").format(
-                i=i, n=_num(aug_bytes)))
-        aug_hash = _hash_file(aug_path, cb, Progress(i, n, "ecc", None), aug_path.name)
-        _emit(cb, Progress(i, n, "ecc", None, _("Computing durability metrics"),
+            raise RuntimeError(_("{name}: image larger than the medium ({n} bytes)").format(
+                name=stem, n=_num(aug_bytes)))
+        aug_hash = _hash_file(aug_path, cb, Progress(i, total, "ecc", None), aug_path.name)
+        _emit(cb, Progress(i, total, "ecc", None, _("Computing durability metrics"),
                            file=aug_path.name))
-        dur = _durability(roots, int(hdr["sectorsPerLayer"]), work / f"disc{i:02d}",
-                          _("Disc {i}/{n}").format(i=i, n=n), payload_sectors=payload_sectors,
+        dur = _durability(roots, int(hdr["sectorsPerLayer"]), work / stem,
+                          title, payload_sectors=payload_sectors,
                           medium_sectors=medium_sectors)
         for w in dur.get("warnings", []):
-            jlog(_("⚠ disc {i}: {warning}").format(i=i, warning=w))
+            jlog(_("⚠ {name}: {warning}").format(name=stem, warning=w))
         (work / f"{aug_path.name}.sha256").unlink(missing_ok=True)   # side file of an older version
         (work / f"{aug_path.name}.{HASH_ALG}").write_text(
             f"{aug_hash} *{aug_path.name}\n", encoding="ascii")
         results.append({
-            "disc": i, "disc_total": n,
+            **ident,
             "zip": {"bytes": sum(p.stat().st_size for p in group),
                     "parts": [p.name for p in group]},
             "iso": {"bytes": iso.bytes, "sectors": iso.sectors, HASH_ALG: iso_hash},
@@ -1079,6 +1081,55 @@ def build_discs(record: dict, workdir: str | Path, medium_sectors: int,
             HASH_ALG: aug_hash,
         })
 
+    for i, g in enumerate(groups, 1):
+        group = [iso_dir / flat[j]["name"] for j in g]
+        manifest = {"format_version": 4, "tool": f"bdpack {__version__}", "case": label,
+                    "disc": f"{i}/{n}", "disc_count": n,
+                    "created_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                    "format": f"zip-{record.get('method', '?')}, byte-range "
+                             f"parts, no multi-volume",
+                    "sources": global_sources}
+        if parity:
+            manifest["parity_count"] = parity
+        kit = write_kit(work / f"restore{i:02d}", manifest)
+        make_image(i, f"disc{i:02d}", _("Disc {i}/{n}").format(i=i, n=n), group, kit, label,
+                   {"disc": i, "disc_total": n})
+
+    if parity:
+        import shutil
+
+        from .parity import make_parity
+        from .tools import ABORT as _abort
+        tmp = work / "parity_parts"
+        t_par = time.time()
+
+        def par_cb(done: int, size: int) -> None:
+            _emit(cb, Progress(n + 1, total, "parity", done / size,
+                               _("computing {m} parity disc(s) from {n} discs").format(
+                                   m=parity, n=n),
+                               bytes_done=done, bytes_total=size,
+                               speed_bps=done / max(time.time() - t_par, 1e-6)))
+        try:
+            par_cb(0, 1)
+            made = make_parity([{"path": r["path"], "iso_bytes": r["iso"]["bytes"],
+                                 "sha": r["iso"][HASH_ALG]} for r in results],
+                               parity, tmp, cb=par_cb, stop=_abort.is_set)
+            for k, x in enumerate(made, 1):
+                manifest = {"format_version": 4, "tool": f"bdpack {__version__}",
+                            "case": label, "role": "parity", "disc": f"P{k}/{parity}",
+                            "disc_count": n, "parity_count": parity,
+                            "created_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                            "parity": x["parity"], "sources": global_sources}
+                kit = write_parity_kit(work / f"restore_parity{k:02d}", manifest)
+                make_image(n + k, f"parity{k:02d}",
+                           _("Parity disc {k}/{m}").format(k=k, m=parity),
+                           x["files"], kit, f"{label[:29]}_P{k}",
+                           {"disc": n + k, "disc_total": n, "parity": k, "parity_total": parity})
+                for p in x["files"]:                 # now inside the ISO
+                    p.unlink(missing_ok=True)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
     _write_production_record(work, {
         "tool": f"bdpack {__version__}",
         "case": label, "operator": operator,
@@ -1088,7 +1139,7 @@ def build_discs(record: dict, workdir: str | Path, medium_sectors: int,
         "parameters": {"method": record.get("method"),
                          "parallel_workers": record.get("parallel_workers"),
                          "medium_sectors": medium_sectors, "disc_count": n,
-                         "min_roots": min_roots,
+                         "min_roots": min_roots, "parity_discs": parity,
                          "distribution": "balanced (by real size after compression); "
                                          "free space ECC"},
         "tools": record.get("tools", {}),
@@ -1100,13 +1151,48 @@ def build_discs(record: dict, workdir: str | Path, medium_sectors: int,
                         f"{HASH_NAME} hash of every image is in its .{HASH_ALG} file.",
     }, record)
     for r in results:
-        jlog(_("disc {disc}/{total} · {name} · roots {roots} · {hash} {digest}").format(
-            disc=r["disc"], total=r["disc_total"], name=Path(r["path"]).name,
+        jlog(_("{title} · {name} · roots {roots} · {hash} {digest}").format(
+            title=disc_title(r), name=Path(r["path"]).name,
             roots=r["ecc"]["roots"], hash=HASH_NAME, digest=r[HASH_ALG]))
     jlog(_("DISC PRODUCTION finished · record: {name}").format(name="production_record.txt"))
     clear_job_tmp()
     set_job_dir(None)
     return results
+
+
+def disc_title(d: dict) -> str:
+    """'Disc 2/6' or 'Parity disc 1/1' for an entry of the production result."""
+    if d.get("parity"):
+        return _("Parity disc {k}/{m}").format(k=d["parity"], m=d["parity_total"])
+    return _("Disc {i}/{n}").format(i=d["disc"], n=d["disc_total"])
+
+
+def _check_parity(record: dict, groups: list[list[int]], parity: int, medium_sectors: int,
+                  payload_cap: int, work: Path) -> None:
+    """Fail before the long job starts if the parity discs cannot be made."""
+    import shutil
+
+    from .parity import MAX_PARITY
+    n = len(groups)
+    if n < 2:
+        raise RuntimeError(_("a parity disc needs at least 2 data discs; for a single disc "
+                             "burn a second copy"))
+    if not 0 < parity <= MAX_PARITY:
+        raise RuntimeError(_("the number of parity discs must be between 1 and {max}").format(
+            max=MAX_PARITY))
+    sizes = _part_sizes(record)
+    # fullest ISO (data + file system + kit) and, around it, the parity disc's own
+    longest = max(sum(sizes[j] for j in g) for g in groups) + 4 * 2**20
+    if longest + 4 * 2**20 > payload_cap:
+        raise RuntimeError(_("the fullest disc leaves no room for a parity disc on the same "
+                             "medium; choose a plan with one more disc"))
+    need = (n + parity) * medium_sectors * 2048 + parity * longest
+    work.mkdir(parents=True, exist_ok=True)
+    free = shutil.disk_usage(work).free
+    if free < need:
+        raise RuntimeError(_("not enough free space in the working folder: {need} GiB needed "
+                             "for {n} images, {free} GiB free").format(
+            need=_num(need / 2**30, 1), n=n + parity, free=_num(free / 2**30, 1)))
 
 
 def _durability(roots: int, layer: int, stem: Path, title: str,
@@ -1208,20 +1294,25 @@ def _write_production_record(work: Path, t: dict, record: dict | None = None) ->
                     alg=hash_name(a), raw=h, zip=hash_key(p, "zip_")[1] or "-"))
     L += ["", _("DISCS")]
     for d in t["discs"]:
-        L.append(_("  Disc {disc}/{total}: {name}  {bytes} bytes · RS03 roots {roots}").format(
-            disc=d["disc"], total=d["disc_total"], name=Path(d["path"]).name,
+        L.append(_("  {title}: {name}  {bytes} bytes · RS03 roots {roots}").format(
+            title=disc_title(d), name=Path(d["path"]).name,
             bytes=_num(d["ecc"]["bytes"]), roots=d["ecc"]["roots"]))
         a, h = hash_key(d)
         ia, ih = hash_key(d["iso"])
         L.append(_("    image {alg} {digest}").format(alg=hash_name(a), digest=h))
         L.append(_("    ISO   {alg} {digest} ({sectors} sectors)").format(
             alg=hash_name(ia), digest=ih, sectors=_num(d["iso"]["sectors"])))
+    m = next((d["parity_total"] for d in t["discs"] if d.get("parity")), 0)
+    if m:
+        L.append(_("  Parity: any {m} of these {total} discs may be lost; the lost data discs "
+                   "are rebuilt from the others (Reed-Solomon, bdpack Restore page)").format(
+            m=m, total=len(t["discs"])))
     L += ["", _("DURABILITY (per disc; which damage can be repaired)")]
     from .durability import report_lines
     for d in t["discs"]:
         dy = d.get("durability") or {}
-        L.append(_("  Disc {disc}/{total}: {name}").format(
-            disc=d["disc"], total=d["disc_total"], name=Path(d["path"]).name))
+        L.append(_("  {title}: {name}").format(
+            title=disc_title(d), name=Path(d["path"]).name))
         if "exact" in dy:
             L += report_lines(dy)
             if dy.get("model_error"):

@@ -13,6 +13,7 @@ from pathlib import Path
 DEFAULTS = {
     "language": None,           # None: from the Windows display language
     "update_check": True,       # look for a newer release on GitHub at start
+    "parity": True,             # disc plan: add the suggested number of parity discs
     "update_skip": "",          # a release tag the user chose to skip
 }
 

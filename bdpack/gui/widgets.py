@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (
     QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
-from ..i18n import N_, _, num, percent
+from ..i18n import N_, _, num, percent, upper
 
 MONO = "font-family: Consolas, 'Cascadia Mono', monospace; font-size: 11px;"
 
@@ -50,7 +50,7 @@ def card(title: str = "") -> tuple[QFrame, QVBoxLayout]:
     lay.setSpacing(9)
     lay.setAlignment(Qt.AlignTop)
     if title:
-        t = QLabel(title.upper())
+        t = QLabel(upper(title))
         t.setObjectName("cardTitle")
         lay.addWidget(t)
     return f, lay
@@ -209,7 +209,8 @@ class ProgressPanel(QWidget):
         import time as _t
         from PySide6.QtWidgets import QPushButton
         self._time = _t
-        self.keys = [k for k, _n in steps]
+        # "parity" is not a per-disc stage: it runs once, after the data discs
+        self.keys = [k for k, _n in steps if k != "parity"]
         self.names = dict(steps)
         v = QVBoxLayout(self)
         v.setContentsMargins(24, 18, 24, 24)
@@ -326,8 +327,10 @@ class ProgressPanel(QWidget):
             self.lbl_eta.setText(_("waiting for data ({s} s) — disk may be slow/busy").format(
                 s=int(idle)))
 
-    def reset(self, discs: int = 1) -> None:
+    def reset(self, discs: int = 1, parity: bool = False) -> None:
         self.t0 = None
+        if "parity" in self.steps:
+            self.steps["parity"].setVisible(parity)
         self._mark = None
         self._last_overall = 0.0
         self.big.setValue(0)
@@ -379,11 +382,12 @@ class ProgressPanel(QWidget):
         if p.stage not in self.steps:
             return
         self._last_event = self._time.time()
-        idx = self.keys.index(p.stage)
+        par = p.stage == "parity"
+        idx = 0 if par else self.keys.index(p.stage)
         frac = 0.0 if p.fraction is None else max(0.0, min(1.0, p.fraction))
         n = len(self.keys)
         disc_total = max(1, getattr(p, "disc_total", 1))
-        within = (idx + frac) / n
+        within = frac * 0.3 if par else (idx + frac) / n
         overall = ((p.disc - 1) + within) / disc_total if self._has_discs else within
         overall = max(overall, self._last_overall)          # the bar never goes backwards
         self._last_overall = overall
@@ -391,8 +395,11 @@ class ProgressPanel(QWidget):
         self.lbl_pct.setText(percent(overall * 100))
         self.lbl_stage.setText(_(self.names[p.stage]) + (
             _(" · disc {i}/{n}").format(i=p.disc, n=disc_total) if self._has_discs else ""))
+        if par:
+            self.steps["parity"].set_state("ok" if frac >= 1.0 else "run", frac,
+                                           _("done") if frac >= 1.0 else percent(frac * 100))
         for i, k in enumerate(self.keys):
-            if i < idx:
+            if par or i < idx:                    # parity runs after every data disc
                 self.steps[k].set_state("ok", 1.0, _("done"))
             elif i == idx:
                 self.steps[k].set_state(
@@ -461,6 +468,7 @@ class DiscPlanChart(QWidget):
     DATA = "#2f6fdb"
     ECC = "#1f8f5f"
     PAY = "#c3cad6"
+    PARITY = "#8a5bd6"
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -499,10 +507,11 @@ class DiscPlanChart(QWidget):
             p.setFont(f)
             p.setPen(QColor("#18202e"))
             p.drawText(QRectF(0, y, left - 8, 26), Qt.AlignVCenter | Qt.AlignLeft,
-                       _("Disc {i}").format(i=i))
+                       _("Parity {k}").format(k=d["parity"]) if d.get("parity")
+                       else _("Disc {i}").format(i=i))
             # bar
             x = left
-            parts = [(data, self.DATA), (self.pay, self.PAY), (ecc, self.ECC)]
+            parts = [(data, self.PARITY if d.get("parity") else self.DATA), (self.pay, self.PAY), (ecc, self.ECC)]
             p.setPen(Qt.NoPen)
             total = sum(v for v, _ in parts) or 1
             scale = bar_w / max(self.medium, total)
@@ -520,7 +529,10 @@ class DiscPlanChart(QWidget):
             f.setBold(False)
             p.setFont(f)
             p.setPen(QColor("#39445a"))
-            txt = _("{data} data  ·  ≈{ecc} ECC  ·  roots {roots} (repairs {roots} unreadable "
+            txt = _("{data} parity  ·  ≈{ecc} ECC  ·  roots {roots} (repairs {roots} unreadable "
+                    "sectors per block)  ·  redundancy {red:.0f}%").format(
+                data=fmt_bytes(data), ecc=fmt_bytes(ecc), roots=d["roots"],
+                red=d["redundancy_pct"]) if d.get("parity") else _("{data} data  ·  ≈{ecc} ECC  ·  roots {roots} (repairs {roots} unreadable "
                     "sectors per block)  ·  redundancy {red:.0f}%").format(
                 data=fmt_bytes(data), ecc=fmt_bytes(ecc), roots=d["roots"],
                 red=d["redundancy_pct"])

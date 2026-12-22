@@ -47,7 +47,7 @@ def cmd_build(a: argparse.Namespace) -> int:
     """Same engine as the GUI: build_all_discs (kit + record + round-trip verification)."""
     import os
 
-    from .pipeline import build_all_discs
+    from .pipeline import build_all_discs, disc_title
 
     medium = MEDIA[a.medium]
     budget = disc_budget(medium, a.redundancy, iso_overhead_mib=a.iso_overhead)
@@ -69,14 +69,15 @@ def cmd_build(a: argparse.Namespace) -> int:
     res = build_all_discs(a.input, out / "work", budget, medium, label=a.label,
                           method=a.method, threads=a.threads,
                           parallel=a.parallel or max(1, (os.cpu_count() or 4) - 2),
-                          operator=a.operator, cb=cb)
+                          operator=a.operator, cb=cb,
+                          parity=None if a.parity == "auto" else int(a.parity))
     for d in res:
-        print(f"Disc {d['disc']}/{d['disc_total']}: {d['path']} · {_fmt(d['ecc']['bytes'])} · "
+        print(f"{disc_title(d)}: {d['path']} · {_fmt(d['ecc']['bytes'])} · "
               f"roots {d['ecc']['roots']} · {HASH_NAME} {d[HASH_ALG]}")
     if a.verify:
         for d in res:
             ok, tail = verify(Path(d["path"]))
-            print(f"dvdisaster verification disc {d['disc']}: {'OK' if ok else 'ERROR'}")
+            print(f"dvdisaster verification {disc_title(d)}: {'OK' if ok else 'ERROR'}")
             if not ok:
                 print(tail)
                 return 4
@@ -175,6 +176,29 @@ def cmd_assemble(a: argparse.Namespace) -> int:
     return 0 if ok else 4
 
 
+def cmd_rebuild(a: argparse.Namespace) -> int:
+    """Rebuilds the lost data discs of a set from the other images."""
+    from .parity import parity_of, rebuild
+    from .restore import IsoImage, disc_of, read_manifest
+
+    data, par = {}, {}
+    for p in a.images:
+        img = IsoImage(p)
+        m = read_manifest(img)
+        img.close()
+        k = parity_of(m)
+        if k:
+            par[k[0]] = p
+        else:
+            data[disc_of(m)[0]] = p
+    made = rebuild(data, par, a.out)
+    for i, p in sorted(made.items()):
+        print(f"disc {i} rebuilt, {HASH_NAME} OK: {p}")
+    if not made:
+        print("no data disc is missing")
+    return 0
+
+
 def cmd_verify(a: argparse.Namespace) -> int:
     ok, tail = verify(a.image)
     print(("OK\n" if ok else "ERROR\n") + tail)
@@ -212,7 +236,14 @@ def main(argv: list[str] | None = None) -> int:
     b.add_argument("--operator", default="", help="name / registry no. to write into the record")
     b.add_argument("--verify", action="store_true",
                    help="verify every image with dvdisaster -t when done")
+    b.add_argument("--parity", default="0",
+                   help="parity discs to add: a number, or 'auto' (1 per 7 data discs)")
     b.set_defaults(func=cmd_build)
+
+    r = sub.add_parser("rebuild", help="rebuild lost data discs from the other images + parity")
+    r.add_argument("--images", nargs="+", required=True, help="all remaining (repaired) images")
+    r.add_argument("--out", required=True)
+    r.set_defaults(func=cmd_rebuild)
 
     ch = sub.add_parser("chunk", help="produce parallel ZIP parts")
     ch.add_argument("--input", required=True)
