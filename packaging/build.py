@@ -12,6 +12,7 @@
 """
 from __future__ import annotations
 
+import ast
 import os
 import re
 import shutil
@@ -63,6 +64,39 @@ def stage_tools() -> None:
     print("staged:", ", ".join(["7z.exe", "7z.dll", "xorriso.exe", *dlls, "dvdisaster"]))
 
 
+# Python packages of the build machine that optional imports would pull in; bdpack does
+# not use them, so they (and their licences) are not shipped.
+EXCLUDE = ("tkinter", "pytest", "pythonnet", "clr", "clr_loader", "cffi", "pycparser", "yaml",
+           "setuptools", "_distutils_hack", "wheel", "readline", "pyreadline3", "psutil",
+           "certifi", "charset_normalizer", "jinja2", "markupsafe", "importlib_metadata",
+           "zipp", "olefile", "defusedxml", "threadpoolctl", "typing_extensions",
+           "win32con", "win32api", "win32evtlogutil", "win32evtlog", "winerror", "pywintypes",
+           "win32", "win32pdh", "win32process", "win32security", "pythoncom", "_win32sysloader")
+
+# Qt files the program does not use. Qt Virtual Keyboard must never be shipped: it is
+# GPL-only (or commercial), not LGPL. Qt PDF would add PDFium and its notices.
+QT_UNUSED = ("Qt6VirtualKeyboard*", "Qt6Qml*", "Qt6Quick*", "Qt6Pdf*", "Qt6OpenGL*",
+             "opengl32sw.dll", "plugins/platforminputcontexts", "plugins/generic",
+             "plugins/networkinformation", "plugins/tls", "plugins/imageformats/qpdf.dll")
+# https://doc.qt.io/qt-6/licensing.html — modules available under the GPL v3 only
+QT_GPL_ONLY = ("canvaspainter", "coap", "graphs", "grpc", "httpserver", "lottie", "mqtt",
+               "networkauth", "qmlcompiler", "quick3d", "quicktimeline", "virtualkeyboard",
+               "waylandcompositor", "charts", "datavisualization")
+
+
+def prune_qt() -> None:
+    qt = DIST / "_internal" / "PySide6"
+    for pattern in QT_UNUSED:
+        for p in list(qt.glob(pattern)):
+            shutil.rmtree(p) if p.is_dir() else p.unlink()
+    for name in ("libcrypto-3-x64.dll", "libssl-3-x64.dll"):      # only the Qt TLS plugin
+        (DIST / "_internal" / name).unlink(missing_ok=True)
+    bad = [p for p in qt.rglob("*") if p.is_file()
+           and any(m in p.name.lower() for m in QT_GPL_ONLY)]
+    if bad:
+        raise SystemExit(f"GPL-only Qt modules in the build: {bad}")
+
+
 def pyinstaller() -> None:
     cmd = [sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--windowed",
            "--name", APP, "--icon", str(ROOT / "assets" / "bdpack.ico"),
@@ -70,7 +104,7 @@ def pyinstaller() -> None:
            "--add-data", f"{ROOT / 'bdpack' / 'locale'};bdpack/locale",
            "--paths", str(ROOT),
            "--collect-submodules", "bdpack",
-           "--exclude-module", "tkinter", "--exclude-module", "pytest",
+           *(x for m in EXCLUDE for x in ("--exclude-module", m)),
            "--distpath", str(HERE / "dist"), "--workpath", str(HERE / "build" / APP),
            "--specpath", str(HERE / "build" / APP),
            str(HERE / "bdpack_app.py")]
@@ -97,18 +131,17 @@ def collect_licenses() -> None:
     if dst.exists():
         shutil.rmtree(dst)
     shutil.copytree(HERE / "licenses", dst)
-    internal = DIST / "_internal"
-    tops = {p.name.lower() for p in internal.iterdir() if p.is_dir()}
-    tops |= {p.name.split(".")[0].lower() for p in internal.glob("*.pyd")}
-    for dist in md.distributions():
-        try:
-            names = {x.strip().lower() for x in (dist.read_text("top_level.txt") or "").split()}
-        except Exception:  # noqa: BLE001
-            names = set()
-        if not names and dist.files:
-            names = {str(f).split("/")[0].lower() for f in dist.files if "/" in str(f)}
-        if not names & tops:
-            continue
+    # everything embedded in the .exe (PYZ) or lying in _internal, by top-level package
+    toc = HERE / "build" / APP / APP / "PYZ-00.toc"
+    entries = next(x for x in ast.literal_eval(toc.read_text(encoding="utf-8"))
+                   if isinstance(x, list))
+    tops = {n.split(".")[0] for n, path, _kind in entries if "site-packages" in (path or "")}
+    tops |= {p.name.split(".")[0] for p in (DIST / "_internal").iterdir()}
+    owners = md.packages_distributions()
+    names = {d for t in tops for d in owners.get(t, [])}
+    missing = []
+    for name in sorted(names):
+        dist = md.distribution(name)
         out = dst / "python" / f"{dist.metadata['Name']}-{dist.version}"
         for f in dist.files or []:
             n = str(f).lower()
@@ -118,6 +151,22 @@ def collect_licenses() -> None:
                 if src.is_file():
                     out.mkdir(parents=True, exist_ok=True)
                     shutil.copy2(src, out / src.name)
+        if not out.exists():
+            missing.append(name)
+    print("python packages shipped:", ", ".join(sorted(names)))
+    # whatever lies in _internal must belong to one of them, to CPython / the MSVC runtime
+    # (PSF licence file, Microsoft redistributables) or to bdpack itself
+    known = {t for t, ds in owners.items() if set(ds) & names} | {"assets", "bdpack", "base_library",
+                                                                 "numpy", "ucrtbase"}
+    for p in (DIST / "_internal").iterdir():
+        top = p.name.split(".")[0].split("-")[0]
+        stdlib = p.suffix == ".pyd" and (Path(sys.base_prefix) / "DLLs" / p.name).exists()
+        runtime = p.suffix == ".dll" and p.name.lower().startswith(
+            ("api", "vcruntime", "msvcp", "ucrtbase", "python3", "libcrypto-3", "libssl-3", "libffi"))
+        if top not in known and not stdlib and not runtime:
+            missing.append(p.name)
+    if missing:
+        raise SystemExit(f"no licence text found for: {missing}")
     py = Path(sys.base_prefix) / "LICENSE.txt"
     if py.exists():
         (dst / "python" / f"CPython-{sys.version.split()[0]}").mkdir(parents=True, exist_ok=True)
@@ -143,6 +192,7 @@ def check() -> None:
 if __name__ == "__main__":
     stage_tools()
     pyinstaller()
+    prune_qt()
     install_tools()
     collect_licenses()
     check()

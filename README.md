@@ -139,6 +139,14 @@ matrix. The code was written for bdpack; the exact format is described in
 The suggested number of parity discs (one per 7 data discs) is a choice made for bdpack, not a
 figure from these publications.
 
+## Credits
+
+Error correction and repair are the work of [dvdisaster](https://github.com/speed47/dvdisaster)
+(© 2004–2017 Carsten Gnoerlich, © 2019–2021 the dvdisaster development team; GPL v3) — without
+it bdpack would not exist. bdpack runs it as a separate program and ships a build with one
+modified source file; the change is published and offered upstream. bdpack is an independent
+project, not affiliated with or endorsed by dvdisaster.
+
 ## Licence
 
 bdpack is licensed under the [Apache License 2.0](LICENSE).

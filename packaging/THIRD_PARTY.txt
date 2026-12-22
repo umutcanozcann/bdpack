@@ -28,12 +28,13 @@ tools\msys\usr\bin\    GNU xorriso 1.5.8.pl02 (MSYS2 package xorriso 1.5.8.2-1),
                                                                 Cygwin linking exception
                          bzip2 1.0.8-4 (msys-bz2-1.dll), readline 8.3.003-1,
                          libiconv 1.19-1, zlib 1.3.2-1, ncurses 6.6-1
+                       licence texts: licenses\libraries\ (readline: GPL v3)
                        Sources: the *.src.tar.zst package sources (https://repo.msys2.org/)
 tools\msys\etc\fstab   written by bdpack: makes /c/, /d/ … drive paths work
 
 tools\dvdisaster\      dvdisaster 0.79.10 unofficial patchlevel 6 — MODIFIED by bdpack
                        (multi-threaded RS03 repair), version string
-                       "build NOGUI-speed47.build2+bdpack-mt1, Mingw"
+                       "build NOGUI-speed47.build1+bdpack-mt2, Mingw"
                        Copyright (C) 2004-2017 Carsten Gnoerlich,
                        (C) 2019-2021 The dvdisaster development team
                        GNU GPL v3 — tools\dvdisaster\COPYING.txt
@@ -45,15 +46,23 @@ tools\dvdisaster\      dvdisaster 0.79.10 unofficial patchlevel 6 — MODIFIED b
                        (branch rs03-fix-multithreaded), offered upstream as
                        https://github.com/speed47/dvdisaster/pull/224
                        Libraries (unmodified MSYS2 mingw-w64 packages): glib2 2.90.1-1,
-                       gettext 1.0-1 (libintl), libiconv 1.19-1, pcre2 10.49-2
+                       gettext 1.0-1 (libintl), libiconv 1.19-1 (all three GNU LGPL
+                       v2.1 or later), pcre2 10.49-2 (BSD) - licenses\libraries\
+                       bdpack is not affiliated with or endorsed by the dvdisaster
+                       project; please report problems of this build to bdpack.
 
 Python runtime and libraries (inside _internal\), collected by PyInstaller (GPL with
 the bootloader exception); their licence files are in licenses\python\:
-  CPython 3.12 (PSF licence), NumPy (BSD-3-Clause and others), Matplotlib (PSF-based),
-  Pillow, contourpy, kiwisolver, python-dateutil and further support libraries.
+  CPython 3.12 (PSF licence; its LICENSE.txt also covers OpenSSL, libffi, zlib and the
+  other libraries built into it), NumPy (BSD-3-Clause and others), Matplotlib (PSF-based,
+  with the DejaVu and STIX fonts), Pillow, contourpy, kiwisolver, cycler, pyparsing,
+  packaging, python-dateutil, six. Microsoft Visual C++ runtime DLLs: redistributable
+  files under Microsoft's terms.
   PySide6 / shiboken6 6.11.2 and Qt 6.11.2: GNU LGPL v3 (licenses\LGPL-3.0.txt,
   licenses\GPL-3.0.txt). The Qt and PySide6 libraries are separate DLLs/PYDs in
-  _internal\ and may be replaced by the user.
+  _internal\ and may be replaced by the user. Modules shipped: Qt Core, Gui, Widgets,
+  Network and SVG; no GPL-only Qt module (such as Qt Virtual Keyboard) is included.
+  Third-party code inside Qt: https://doc.qt.io/qt-6/licenses-used-in-qt.html
   Source: PySide6 — pyside-setup-everywhere-src-6.11.2.tar.xz (in third-party-sources.zip;
   https://download.qt.io/official_releases/QtForPython/pyside6/PySide6-6.11.2-src/);
   Qt — https://download.qt.io/official_releases/qt/6.11/6.11.2/single/qt-everywhere-src-6.11.2.tar.xz
