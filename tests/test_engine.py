@@ -123,3 +123,21 @@ def test_crash_log_enabled_in_job_dir(tmp_path):
         assert (tmp_path / "bdpack_crash.log").exists()
     finally:
         tools.set_job_dir(None)
+
+
+def test_job_starts_when_the_windows_system_query_fails(tmp_path, monkeypatch):
+    """platform.platform() raises when WMI answers incompletely (seen at 100 % CPU load)."""
+    import platform
+
+    from bdpack import tools
+
+    def broken(*_a, **_k):
+        raise KeyError("ServicePackMinorVersion")
+    monkeypatch.setattr(platform, "uname", broken)
+    monkeypatch.setattr(platform, "platform", broken)
+    try:
+        tools.set_job_dir(tmp_path)
+        assert "Windows" in "".join(p.read_text(encoding="utf-8")
+                                    for p in tmp_path.glob("*detail*.log"))
+    finally:
+        tools.set_job_dir(None)

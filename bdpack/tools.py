@@ -163,9 +163,10 @@ def set_job_dir(path: str | Path | None) -> None:
     if JOB_DIR is not None:
         (JOB_DIR / "_tmp").mkdir(parents=True, exist_ok=True)
         _crash_to(JOB_DIR / "bdpack_crash.log")
-        import platform
-        dlog(f"job folder: {JOB_DIR} · Python {platform.python_version()} · "
-             f"{platform.platform()} · PID {os.getpid()}")
+        # not platform.platform(): it asks WMI, which can fail on a very busy PC
+        v = sys.getwindowsversion()
+        dlog(f"job folder: {JOB_DIR} · Python {sys.version.split()[0]} · "
+             f"Windows {v.major}.{v.minor}.{v.build} · PID {os.getpid()}")
         _start_watchdog()
 
 
