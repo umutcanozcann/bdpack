@@ -202,6 +202,49 @@ def collect_licenses() -> None:
     print(f"licenses: {n} files in {dst}")
 
 
+def check_private_paths() -> None:
+    """Stop if a path of the build machine is in the result — also inside the exe, whose
+    Python modules are compressed and invisible to a plain search."""
+    from PyInstaller.archive.readers import CArchiveReader
+    home = Path.home()
+    work = Path(*ROOT.parts[:2])                       # e.g. D:\\<projects folder>
+    needles = {v.lower() for p in (home, work) for v in (str(p), p.as_posix())}
+    needles.add(home.name.lower())
+    hits: set[str] = set()
+
+    def look(text: str, where: str) -> None:
+        low = text.lower()
+        hits.update(f"{where}: {n}" for n in needles if n in low)
+
+    def walk(code, where: str) -> None:
+        look(code.co_filename, where)
+        todo = list(code.co_consts)
+        while todo:
+            k = todo.pop()
+            if hasattr(k, "co_code"):
+                walk(k, where)
+            elif isinstance(k, (tuple, frozenset)):
+                todo.extend(k)
+            elif isinstance(k, (str, bytes)):
+                look(k if isinstance(k, str) else k.decode("latin-1"), where)
+
+    for f in DIST.rglob("*"):
+        if f.is_file():
+            data = f.read_bytes().lower()
+            for n in needles:
+                if n.encode() in data or n.encode("utf-16-le") in data:
+                    hits.add(f"{f.relative_to(DIST)}: {n}")
+    exe = CArchiveReader(str(DIST / f"{APP}.exe"))
+    pyz = exe.open_embedded_archive("PYZ.pyz")
+    for name in pyz.toc:
+        code = pyz.extract(name)
+        if hasattr(code, "co_code"):
+            walk(code, name)
+    if hits:
+        raise SystemExit("paths of this PC in the build:\n  " + "\n  ".join(sorted(hits)))
+    print(f"private paths: none ({len(pyz.toc)} embedded modules checked)")
+
+
 def check() -> None:
     env = dict(os.environ, PATH=r"C:\Windows\System32;C:\Windows")   # no MSYS2 on PATH
     t = DIST / "tools"
@@ -222,4 +265,5 @@ if __name__ == "__main__":
     prune_qt()
     install_tools()
     collect_licenses()
+    check_private_paths()
     check()

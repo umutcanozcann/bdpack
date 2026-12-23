@@ -22,11 +22,10 @@ MSYS_BIN = r"C:\msys64\usr\bin"
 MINGW_BIN = r"C:\msys64\mingw64\bin"
 
 # 7-Zip choice — measured on a real 191 MiB UFED slice (LZMA mx5, 8 threads):
-#   Unity 26.02 (7za) 11.1 MiB/s · NVIDIA 22.01 10.0 · msys 26.06 9.5 · MOBILedit 19 9.5
-# At mx9 the fastest is NVIDIA 22.01 (8.0 MiB/s). The default profile is mx5, so Unity comes first.
+#   26.02 (7za) 11.1 MiB/s · NVIDIA 22.01 10.0 · msys 26.06 9.5 · 19.00 9.5
+# At mx9 the fastest is NVIDIA 22.01 (8.0 MiB/s). Another build: environment variable BDPACK_7Z.
 DEFAULTS = {
     "7z": [
-        r"D:\UnityTools\7zip-extra\x64\7za.exe",
         r"C:\Program Files\NVIDIA Corporation\NVIDIA App\7z.exe",
         rf"{MINGW_BIN}\7z.exe",
         r"C:\Program Files\7-Zip\7z.exe",
@@ -35,8 +34,6 @@ DEFAULTS = {
     "dvdisaster": [
         # multi-threaded RS03 repair (bdpack build of dvdisaster, see README-bdpack.txt)
         str(Path(__file__).resolve().parents[1] / "packaging" / "dvdisaster-mt" / "dvdisaster.exe"),
-        r"D:\CODE\Hermes\BlueRaywDVDisaster\bin"
-        r"\dvdisaster-v0.79.10-pl6-win64-portable-cli-only\dvdisaster.exe",
     ],
 }
 
