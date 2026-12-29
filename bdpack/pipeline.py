@@ -969,7 +969,7 @@ def build_all_discs(sources: list[str | Path], workdir: str | Path, budget: Budg
 def build_discs(record: dict, workdir: str | Path, medium_sectors: int,
                 groups: list[list[int]], *, label: str | None = None,
                 operator: str | None = None, min_roots: int = 8, parity: int = 0,
-                cb: Callback | None = None) -> list[dict]:
+                resume: bool = False, cb: Callback | None = None) -> list[dict]:
     """STAGE 3 — per-disc ISO + RS03 ECC + restore kit with the chosen distribution.
 
     `groups`: part indices (in compression-record order), one list per disc.
@@ -980,6 +980,9 @@ def build_discs(record: dict, workdir: str | Path, medium_sectors: int,
     `parity`: number of parity discs added to the set (`parityNN-aug.iso`, see
     bdpack.parity); that many discs of the finished set may be lost. In the result
     list they follow the data discs and carry `parity` / `parity_total`.
+
+    `resume`: keep the finished images of the same plan (see bdpack.resume) after
+    checking their SHA-1 and build only the missing ones.
     """
     from . import __version__
     from .dvdisaster import parse_header
@@ -990,8 +993,12 @@ def build_discs(record: dict, workdir: str | Path, medium_sectors: int,
     from .tools import clear_job_tmp, set_job_dir
     work = Path(workdir)
     payload_cap = payload_max(medium_sectors, min_roots) * 2048
+    work.mkdir(parents=True, exist_ok=True)
+    keep = _finished_images(work, record, groups, parity, medium_sectors, min_roots) \
+        if resume else {}
     if parity:
-        _check_parity(record, groups, parity, medium_sectors, payload_cap, work)
+        _check_parity(record, groups, parity, payload_cap)
+    check_space(work, record, groups, parity, medium_sectors, keep)
     set_job_dir(work)
     t0 = time.time()
     jlog((_("DISC PRODUCTION started · {n} disc · medium {sectors} sectors")
@@ -1013,8 +1020,26 @@ def build_discs(record: dict, workdir: str | Path, medium_sectors: int,
     total = n + parity
     results: list[dict] = []
 
+    def forget(stem: str) -> None:
+        """Remove an old or partial image; its hash file goes first, so that an image
+        with a hash file is always a finished one."""
+        for name in (f"{stem}-aug.iso.{HASH_ALG}", f"{stem}-aug.iso.sha256",
+                     f"{stem}-aug.iso", f"{stem}.iso"):
+            (work / name).unlink(missing_ok=True)
+
     def make_image(i: int, stem: str, title: str, group: list[Path], kit: list[Path],
                    volume: str, ident: dict) -> None:
+        try:
+            _make_image(i, stem, title, group, kit, volume, ident)
+        except BaseException:
+            try:
+                forget(stem)                     # a partial image must not be burned
+            except OSError:
+                pass
+            raise
+
+    def _make_image(i: int, stem: str, title: str, group: list[Path], kit: list[Path],
+                    volume: str, ident: dict) -> None:
         """One finished image: files → ISO → RS03 to the medium size → hashes, metrics."""
         iso_path = work / f"{stem}.iso"
         iso_path.unlink(missing_ok=True)
@@ -1056,6 +1081,17 @@ def build_discs(record: dict, workdir: str | Path, medium_sectors: int,
             raise RuntimeError(_("{name}: image larger than the medium ({n} bytes)").format(
                 name=stem, n=_num(aug_bytes)))
         aug_hash = _hash_file(aug_path, cb, Progress(i, total, "ecc", None), aug_path.name)
+        add_result(i, stem, title, group, ident, iso.bytes, iso_hash, hdr, aug_hash)
+        (work / f"{aug_path.name}.{HASH_ALG}").write_text(
+            f"{aug_hash} *{aug_path.name}\n", encoding="ascii")
+
+    def add_result(i: int, stem: str, title: str, group: list[Path], ident: dict,
+                   iso_bytes: int, iso_hash: str, hdr: dict, aug_hash: str) -> None:
+        """Durability metrics, charts and the production-record entry of an image."""
+        aug_path = work / f"{stem}-aug.iso"
+        payload_sectors = (iso_bytes + 2047) // 2048
+        roots = hdr["eccBytes"]
+        aug_bytes = aug_path.stat().st_size
         _emit(cb, Progress(i, total, "ecc", None, _("Computing durability metrics"),
                            file=aug_path.name))
         dur = _durability(roots, int(hdr["sectorsPerLayer"]), work / stem,
@@ -1063,14 +1099,11 @@ def build_discs(record: dict, workdir: str | Path, medium_sectors: int,
                           medium_sectors=medium_sectors)
         for w in dur.get("warnings", []):
             jlog(_("⚠ {name}: {warning}").format(name=stem, warning=w))
-        (work / f"{aug_path.name}.sha256").unlink(missing_ok=True)   # side file of an older version
-        (work / f"{aug_path.name}.{HASH_ALG}").write_text(
-            f"{aug_hash} *{aug_path.name}\n", encoding="ascii")
         results.append({
             **ident,
             "zip": {"bytes": sum(p.stat().st_size for p in group),
                     "parts": [p.name for p in group]},
-            "iso": {"bytes": iso.bytes, "sectors": iso.sectors, HASH_ALG: iso_hash},
+            "iso": {"bytes": iso_bytes, "sectors": payload_sectors, HASH_ALG: iso_hash},
             "ecc": {"roots": roots, "image_sectors": aug_bytes // 2048,
                     "bytes": aug_bytes,
                     "header": {k: (v if isinstance(v, (int, float, str)) else str(v))
@@ -1081,8 +1114,35 @@ def build_discs(record: dict, workdir: str | Path, medium_sectors: int,
             HASH_ALG: aug_hash,
         })
 
+    def keep_image(i: int, group: list[Path]) -> bool:
+        """Use the finished image of disc `i` if its SHA-1 is still the recorded one."""
+        from .resume import hashes
+        x, t = keep[i], time.time()
+        name = x["path"].name
+
+        def tick(done: int, size: int) -> None:
+            if ABORT.is_set():
+                raise Aborted(_("job cancelled"))
+            _emit(cb, Progress(i, total, "ecc", done / size,
+                               _("checking the finished image {name}").format(name=name),
+                               file=name, bytes_done=done, bytes_total=size,
+                               speed_bps=done / max(time.time() - t, 1e-6)))
+        iso_hash, aug_hash = hashes(x["path"], x["iso_bytes"], tick)
+        if aug_hash != x["sha"]:
+            jlog(_("{name}: the hash differs from the recorded one, the image is built "
+                   "again").format(name=name))
+            return False
+        add_result(i, f"disc{i:02d}", _("Disc {i}/{n}").format(i=i, n=n), group,
+                   {"disc": i, "disc_total": n, "kept": True}, x["iso_bytes"], iso_hash,
+                   x["header"], aug_hash)
+        jlog(_("{name}: finished earlier, hash checked, kept unchanged").format(name=name))
+        return True
+
     for i, g in enumerate(groups, 1):
         group = [iso_dir / flat[j]["name"] for j in g]
+        if i in keep and keep_image(i, group):
+            continue
+        forget(f"disc{i:02d}")               # before the kit: never an old image, new manifest
         manifest = {"format_version": 4, "tool": f"bdpack {__version__}", "case": label,
                     "disc": f"{i}/{n}", "disc_count": n,
                     "created_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
@@ -1120,6 +1180,7 @@ def build_discs(record: dict, workdir: str | Path, medium_sectors: int,
                             "disc_count": n, "parity_count": parity,
                             "created_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                             "parity": x["parity"], "sources": global_sources}
+                forget(f"parity{k:02d}")
                 kit = write_parity_kit(work / f"restore_parity{k:02d}", manifest)
                 make_image(n + k, f"parity{k:02d}",
                            _("Parity disc {k}/{m}").format(k=k, m=parity),
@@ -1130,6 +1191,7 @@ def build_discs(record: dict, workdir: str | Path, medium_sectors: int,
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
+    kept = [r["disc"] for r in results if r.get("kept")]
     _write_production_record(work, {
         "tool": f"bdpack {__version__}",
         "case": label, "operator": operator,
@@ -1140,6 +1202,7 @@ def build_discs(record: dict, workdir: str | Path, medium_sectors: int,
                          "parallel_workers": record.get("parallel_workers"),
                          "medium_sectors": medium_sectors, "disc_count": n,
                          "min_roots": min_roots, "parity_discs": parity,
+                         **({"kept_images": kept} if kept else {}),
                          "distribution": "balanced (by real size after compression); "
                                          "free space ECC"},
         "tools": record.get("tools", {}),
@@ -1167,11 +1230,35 @@ def disc_title(d: dict) -> str:
     return _("Disc {i}/{n}").format(i=d["disc"], n=d["disc_total"])
 
 
-def _check_parity(record: dict, groups: list[list[int]], parity: int, medium_sectors: int,
-                  payload_cap: int, work: Path) -> None:
-    """Fail before the long job starts if the parity discs cannot be made."""
-    import shutil
+def _finished_images(work: Path, record: dict, groups: list[list[int]], parity: int,
+                     medium_sectors: int, min_roots: int) -> dict[int, dict]:
+    """Finished images in `work` that belong to exactly this plan."""
+    from .resume import fills, find
+    s = find(work, record)
+    if s is None or s["groups"] != [list(g) for g in groups]:
+        return {}
+    # an image without a parity note can get parity discs later; the opposite would leave
+    # a disc that promises parity discs which do not exist
+    return {i: x for i, x in s["images"].items()
+            if fills(x["sectors"], medium_sectors) and x["roots"] >= min_roots
+            and x["parity"] in (0, parity)}
 
+
+def check_space(work: Path, record: dict, groups: list[list[int]], parity: int,
+                medium_sectors: int, keep=()) -> None:
+    """Fail before the long job starts if the images do not fit in the work folder."""
+    from .resume import space
+    need, free = space(work, record, groups, parity, medium_sectors, keep)
+    if free < need:
+        raise RuntimeError(_("not enough free space in the working folder: {need} GiB needed "
+                             "for {n} images, {free} GiB free").format(
+            need=_num(need / 2**30, 1), n=len(groups) - len(keep) + parity,
+            free=_num(free / 2**30, 1)))
+
+
+def _check_parity(record: dict, groups: list[list[int]], parity: int,
+                  payload_cap: int) -> None:
+    """Fail before the long job starts if the parity discs cannot be made."""
     from .parity import MAX_PARITY
     n = len(groups)
     if n < 2:
@@ -1186,13 +1273,6 @@ def _check_parity(record: dict, groups: list[list[int]], parity: int, medium_sec
     if longest + 4 * 2**20 > payload_cap:
         raise RuntimeError(_("the fullest disc leaves no room for a parity disc on the same "
                              "medium; choose a plan with one more disc"))
-    need = (n + parity) * medium_sectors * 2048 + parity * longest
-    work.mkdir(parents=True, exist_ok=True)
-    free = shutil.disk_usage(work).free
-    if free < need:
-        raise RuntimeError(_("not enough free space in the working folder: {need} GiB needed "
-                             "for {n} images, {free} GiB free").format(
-            need=_num(need / 2**30, 1), n=n + parity, free=_num(free / 2**30, 1)))
 
 
 def _durability(roots: int, layer: int, stem: Path, title: str,

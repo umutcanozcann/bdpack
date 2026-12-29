@@ -52,6 +52,9 @@ Download both from [Releases](https://github.com/umutcanozcann/bdpack/releases).
 - Optional parity discs (suggested: one per 7 data discs, e.g. 7 + 1, 10 + 2). RS03 repairs
   damage inside a disc; parity replaces whole discs: with *m* parity discs, any *m* discs of
   the set may be lost.
+- Free space is checked before the images are built. An interrupted build continues with the
+  missing discs; finished images are checked with their SHA-1 and kept unchanged. Parity discs
+  can be added to a finished set the same way.
 - Production record with hashes and durability metrics.
 
 | New job | Disc plan |

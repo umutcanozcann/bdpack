@@ -165,9 +165,10 @@ class DiscsWorker(QThread):
     cancelled = Signal()
     failed = Signal(str)
 
-    def __init__(self, record, workdir, medium, groups, *, min_roots=24, parity=0, parent=None):
+    def __init__(self, record, workdir, medium, groups, *, min_roots=24, parity=0,
+                 resume=False, parent=None):
         super().__init__(parent)
-        self.parity = parity
+        self.parity, self.resume = parity, resume
         self.record, self.workdir, self.medium = record, str(workdir), medium
         self.groups, self.min_roots = groups, min_roots
 
@@ -177,6 +178,7 @@ class DiscsWorker(QThread):
         try:
             res = build_discs(self.record, self.workdir, self.medium, self.groups,
                               min_roots=self.min_roots, parity=self.parity,
+                              resume=self.resume,
                               cb=self.progress.emit)
             self.finished_ok.emit(res)
         except Exception as exc:  # noqa: BLE001

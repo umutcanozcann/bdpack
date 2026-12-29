@@ -738,10 +738,14 @@ class MainWindow(QMainWindow):
             return
         free = __import__("shutil").disk_usage(str(Path(self.in_out.text()))).free
         need = sum(s.bytes for s in self.session.sources)
-        if free < need and QMessageBox.question(
+        medium = self._selected_medium()
+        images = -(-need // disc_budget(medium, MIN_PCT).data_bytes) * medium * 2048
+        if free < need + images and QMessageBox.question(
                 self, _("Free space"), _(
-                    "Compression needs up to ~{need} in the worst case; {free} free. "
-                    "Start anyway?").format(need=fmt_bytes(need), free=fmt_bytes(free))
+                    "In the worst case the compressed files need {zip} and the disc images "
+                    "{images}, together {need}; {free} is free. Start anyway?").format(
+                    zip=fmt_bytes(need), images=fmt_bytes(images),
+                    need=fmt_bytes(need + images), free=fmt_bytes(free))
         ) != QMessageBox.Yes:
             return
         from ..tools import ABORT
@@ -1171,35 +1175,102 @@ class MainWindow(QMainWindow):
         if work is None or not work.exists():
             QMessageBox.warning(self, _("Image build"), _("Working folder not found."))
             return
+        plan = self._image_plan(work, k, o)
+        if plan is None:
+            return
+        medium, groups, m, done, old = plan
+        n, keep = len(groups), done["images"] if done else {}
+        from ..resume import space
+        need, free = space(work, k, groups, m, medium, keep, old)
+        if free < need:                          # before anything is deleted
+            QMessageBox.warning(self, _("Free space"), _(
+                "The disc images need {need} in the working folder, {free} is available "
+                "({missing} missing). Make room and start again; nothing was changed.\n\n"
+                "{path}").format(need=fmt_bytes(need), free=fmt_bytes(free),
+                                 missing=fmt_bytes(need - free), path=work))
+            return
+        for f in old:
+            for side in (f.with_name(f.name + ".sha1"), f.with_name(f.name + ".sha256"), f):
+                side.unlink(missing_ok=True)
+        roots = disc_budget(medium, MIN_PCT).roots
+        if keep:
+            roots = min([roots, *(x["roots"] for x in keep.values())])
+        from ..tools import ABORT
+        ABORT.clear()
+        from .workers import DiscsWorker
+        self.pb.reset(discs=n + m, parity=bool(m))
+        self.pb.started()
+        self.pb.add_log(_("plan: {discs} · roots ≥ {roots}").format(discs=_n_discs(n),
+                                                                       roots=roots)
+                        + (_(" · + {m} parity").format(m=m) if m else ""))
+        if keep:
+            self.pb.add_log(_("continuing: {k} of {n} disc images are finished").format(
+                k=len(keep), n=n))
+        self.nav.setCurrentRow(P_BUILD)
+        self.btn_build.setEnabled(False)
+        self.worker_discs = DiscsWorker(k, work, medium, groups, min_roots=roots, parity=m,
+                                        resume=bool(keep), parent=self)
+        self.worker_discs.progress.connect(self.pb.update)
+        self.worker_discs.finished_ok.connect(self._discs_done)
+        self.worker_discs.cancelled.connect(lambda: self._job_end(self.pb, N_("cancelled")))
+        self.worker_discs.failed.connect(self._discs_failed)
+        self.worker_discs.start()
+
+    def _image_plan(self, work: Path, k: dict, o: dict) -> tuple | None:
+        """What to build: (medium, groups, parity, finished set or None, images to delete);
+        None if the user cancelled. Continues an interrupted set when there is one."""
+        from ..parity import recommended
+        from ..resume import find
+        m = self._parity_count()
         old = sorted([*work.glob("disc*-aug.iso"), *work.glob("parity*-aug.iso")])
+        done = find(work, k) if old else None
+        if done:
+            n = done["discs"]
+            pm = m if n == o["discs"] else (
+                recommended(n) if n >= 2 and self.chk_parity.isChecked() else 0)
+            pm = done["parity"] or pm            # the finished discs already mention them
+            if len(done["images"]) < n or len(list(work.glob("parity*-aug.iso.sha1"))) < pm:
+                answer = self._ask_resume(done, pm)
+                if answer == "resume":
+                    return done["medium"], done["groups"], pm, done, []
+                if answer != "rebuild":
+                    return None
+                return self._selected_medium(), o["groups"], m, None, old
         if old and QMessageBox.question(
                 self, _("Previous images"), _(
                     "The folder contains {n} disc image(s); rebuild with the chosen "
                     "plan?").format(n=len(old))) != QMessageBox.Yes:
-            return
-        for f in [*old, *work.glob("disc*-aug.iso.sha256"), *work.glob("disc*-aug.iso.sha1"),
-                  *work.glob("parity*-aug.iso.sha1")]:
-            f.unlink(missing_ok=True)
-        from ..tools import ABORT
-        ABORT.clear()
-        from .workers import DiscsWorker
-        m = self._parity_count()
-        self.pb.reset(discs=o["discs"] + m, parity=bool(m))
-        self.pb.started()
-        self.pb.add_log(_("plan: {discs} · roots ≥ {roots}").format(discs=_n_discs(o['discs']),
-                                                                       roots=o['roots'])
-                        + (_(" · + {m} parity").format(m=m) if m else ""))
-        self.nav.setCurrentRow(P_BUILD)
-        self.btn_build.setEnabled(False)
-        self.worker_discs = DiscsWorker(k, work, self._selected_medium(), o["groups"],
-                                        min_roots=disc_budget(self._selected_medium(),
-                                                              MIN_PCT).roots,
-                                        parity=m, parent=self)
-        self.worker_discs.progress.connect(self.pb.update)
-        self.worker_discs.finished_ok.connect(self._discs_done)
-        self.worker_discs.cancelled.connect(lambda: self._job_end(self.pb, N_("cancelled")))
-        self.worker_discs.failed.connect(lambda m: self._job_fail(self.pb, m))
-        self.worker_discs.start()
+            return None
+        return self._selected_medium(), o["groups"], m, None, old
+
+    def _ask_resume(self, done: dict, parity: int) -> str | None:
+        """'resume', 'rebuild' or None (cancelled)."""
+        have = ", ".join(str(i) for i in sorted(done["images"]))
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Question)
+        box.setWindowTitle(_("Previous images"))
+        box.setText(_("{k} of {n} disc images of this job are already finished "
+                      "(disc {list}).").format(k=len(done["images"]), n=done["discs"], list=have))
+        text = _("Continue: the finished images are checked with their SHA-1 and kept unchanged, "
+                 "only the missing ones are built. Discs already burned from them stay valid.\n\n"
+                 "Rebuild all: every image is deleted and built again with the chosen plan.")
+        if parity:
+            text += "\n\n" + _("Parity discs of the set: {m}").format(m=parity)
+        box.setInformativeText(text)
+        go = box.addButton(_("Continue"), QMessageBox.AcceptRole)
+        again = box.addButton(_("Rebuild all"), QMessageBox.DestructiveRole)
+        box.addButton(_("Cancel"), QMessageBox.RejectRole)
+        box.setDefaultButton(go)
+        box.exec()
+        return {go: "resume", again: "rebuild"}.get(box.clickedButton())
+
+    def _discs_failed(self, msg: str) -> None:
+        work = self._workdir()
+        if work is not None and any(work.glob("disc*-aug.iso.sha1")):
+            msg = msg[:400] + "\n\n" + _("The finished disc images are kept. After solving the "
+                                        "problem, start the image build again and choose "
+                                        "\"Continue\".")
+        self._job_fail(self.pb, msg)
 
     def _discs_done(self, res: list) -> None:
         self.pb.finished(N_("done"))
